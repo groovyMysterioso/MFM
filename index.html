@@ -104,6 +104,8 @@ const OUTFITS = {
   redhoodie: {name: 'Red hoodie',      bonus: {strength: 3, defense: 3}, info: 'STR +3 DEF +3', colors: {r:'r', R:'R', Q:'Q'}},
   winter:    {name: 'Winter coat',     bonus: {defense: 6, luck: 2},     info: 'DEF +6 LCK +2', colors: {r:'L', R:'b', Q:'w', shirt: 'w'}},
   chainmail: {name: 'Chain mail',      bonus: {strength: 2, defense: 7}, info: 'STR +2 DEF +7', colors: {r:'W', R:'g', Q:'w', mail: true}},
+  letterman: {name: 'Letter jacket',   bonus: {strength: 4, defense: 4, luck: 4}, info: 'STR +4 DEF +4 LCK +4',
+    colors: {r:'R', R:'w', Q:'k', shirt: 'k', patch: true}, foundOnly: true},   // only in the basement storage room
   trench:  {name: 'Trench coat',     bonus: {defense: 4, luck: 3},     info: 'DEF +4 LCK +3', colors: {r:'h', R:'c', Q:'H'}, shopOnly: true},
   vest:    {name: 'Battle vest',     bonus: {strength: 5, defense: 2}, info: 'STR +5 DEF +2', colors: {r:'b', R:'B', Q:'L'}, shopOnly: true}
 };
@@ -115,12 +117,20 @@ const PRICES = {sword: 8, sticks: 10, bat: 15, guitar: 35, mic: 25, chain: 20,
 // Chain mail alternates its two greys, pixel by pixel, to look like linked rings.
 const addMail = (rows, outfit) => !outfit.colors.mail ? rows
   : rows.map((row, y) => [...row].map((letter, x) => letter === outfit.colors.r && (x + y) % 2 ? outfit.colors.R : letter).join(''));
+// Sews a small gold letter onto the chest, starting at the given row and column of the art.
+const addPatch = (rows, outfit, top, left) => !outfit.colors.patch ? rows
+  : rows.map((row, y) => y < top || y > top + 2 ? row
+    : [...row].map((letter, x) => letter !== '.' && (x === left || (y === top + 2 && x === left + 1)) ? 'y' : letter).join(''));
+// From the front, the letter jacket's arms (the outer columns) are white.
+const whitenSleeves = (rows, outfit) => !outfit.colors.patch ? rows
+  : rows.map((row, y) => y < 11 || y > 16 ? row
+    : [...row].map((letter, x) => (x < 4 || x > 11) && letter === outfit.colors.r ? 'w' : letter).join(''));
 // One set of animation frames for each outfit.
 const outfitFrames = Object.fromEntries(Object.entries(OUTFITS).map(([id, outfit]) => [id, HERO_LEGS.map((legs, pose) => {
   const head = leanHead(KITH_HEAD.map(row => recolor(row, KITH_SKIN_HAIR)), pose);
   const body = HERO_TORSOS[pose].concat(legs)
     .map(row => recolor(recolor(recolor(row, KITH_CLOTHES), {c: outfit.colors.r || 'c', C: outfit.colors.R || 'C', M: outfit.colors.Q || 'M', p: outfit.colors.shirt || 'p'}), KITH_SKIN_HAIR));
-  return makeSprite(head.concat(addMail(body, outfit)));
+  return makeSprite(head.concat(addPatch(addMail(body, outfit), outfit, 1, 6)));
 })]));
 
 // Kith seen from the front, arms spread, for floating while the speaker plays.
@@ -130,7 +140,7 @@ const FRONT_ROWS = [
   'ss.ccCcwwcCcc.ss', 'sccccCcwwcCccccs', '..cccCcwwcCccc..', '....cCcwwcCc....', '....cCcccccc....', '....MMMMMMMM....',
   '....bbbbbbbb....', '....bbb..bbb....', '....bBb..bBb....', '....bb....bb....', '....bb....bb....', '...MMM....MMM...', '..MMMM....MMMM..'];
 const frontImages = Object.fromEntries(Object.entries(OUTFITS).map(([id, outfit]) =>
-  [id, makeSprite(addMail(FRONT_ROWS.map(row => recolor(row, {w: outfit.colors.shirt || 'p', c: outfit.colors.r || 'c', C: outfit.colors.R || 'C', M: outfit.colors.Q || 'M'})), outfit))]));
+  [id, makeSprite(whitenSleeves(addPatch(addMail(FRONT_ROWS.map(row => recolor(row, {w: outfit.colors.shirt || 'p', c: outfit.colors.r || 'c', C: outfit.colors.R || 'C', M: outfit.colors.Q || 'M'})), outfit), outfit, 12, 10), outfit))]));
 
 // ---------- Experience and stats ----------
 // Stats at level 1, and how much each one grows per level.
@@ -312,6 +322,7 @@ const SECONDARIES = {
 };
 const BOOMERANG_SPEED = 7, BOOMERANG_DRAG = 0.11, BOOMERANG_DAMAGE = 16;
 let boomerang = null;          // the ruler cross while it is in the air
+const RIFF_DAMAGE = 50;        // dealt to every enemy in the room: more than any ordinary enemy's health
 const RIFF_FRAMES = 240;       // how long the speaker's song lasts
 // Kith holds one secondary at a time. null before he finds one.
 const currentSecondary = () => progress.secondary || null;
@@ -478,7 +489,12 @@ const AREAS = {
       doors: [{column: 38, floor: 21, to: 48, ...atColumn(4), label: 'BOILER ROOM'}]},
   48: {width: 40, style: 'boiler', colors: ['#33201e', '#33201e'], platforms: [[10,13,18],[24,28,18]],
       zombies: [[16,21],[23,21],[30,21]], lamps: [[6,21],[20,21],[34,21]],
-      doors: [{column: 1, floor: 21, to: 47, ...atColumn(35), label: 'BASEMENT'}]},
+      doors: [{column: 1, floor: 21, to: 47, ...atColumn(35), label: 'BASEMENT'},
+              {column: 38, floor: 21, to: 49, ...atColumn(4), label: 'STORAGE'}]},
+  // A forgotten storage room, where the letter jacket waits.
+  49: {width: 30, style: 'storage', colors: ['#4a3628', '#4a3628'], platforms: [], zombies: [],
+      lamps: [[7,21],[22,21]],
+      doors: [{column: 1, floor: 21, to: 48, ...atColumn(35), label: 'BOILER ROOM'}]},
   // Room 102: a math class.
   22: {width: 40, style: 'classroom', colors: ['#8a7f5a', '#8a7f5a'], platforms: [],
       zombies: [[14,21],[20,21],[26,21]], lamps: [[7,21],[32,21]],
@@ -669,6 +685,8 @@ function loadArea(number) {
   moveEnemiesFromDoors(area);
   itemDrops = savedAreas[number].itemDrops.filter(drop => !SECONDARIES[drop.id]);   // dropped secondaries don't stay
   lamps = area.lamps.map(([column, row]) => ({x: column * TILE_SIZE + 4, y: row * TILE_SIZE - (number === 0 || area.isStairwell ? 70 : row === 21 ? 90 : 60), w: 10, h: 16, isBroken: false}));
+  if (number === 49 && !progress.ownedOutfits.includes('letterman') && !itemDrops.some(drop => drop.id === 'letterman'))
+    itemDrops.push({id: 'letterman', x: 20 * TILE_SIZE, y: 316, w: 10, h: 12, vx: 0, vy: 0});
   hasGreeted = false;
   resetWalkers();
   pennyShots = []; boomerang = null; ankhDrops = []; damageNumbers = []; shards = []; leavingTeacher = null;
@@ -951,7 +969,7 @@ function rollItemDrop(zombie) {
   const lying = Object.values(savedAreas).flatMap(area => area.itemDrops).concat(itemDrops).map(drop => drop.id);
   const missing = Object.keys(WEAPONS).filter(id => !ownedWeapons.includes(id))
     .concat(Object.keys(OUTFITS).filter(id => !progress.ownedOutfits.includes(id)))
-    .filter(id => !lying.includes(id) && !(WEAPONS[id] || OUTFITS[id]).shopOnly);
+    .filter(id => !lying.includes(id) && !(WEAPONS[id] || OUTFITS[id]).shopOnly && !OUTFITS[id]?.foundOnly);
   if (!missing.length) return;
   killsSinceDrop++;
   if (killsSinceDrop < 40 && Math.random() > dropChance()) return;
@@ -1514,9 +1532,9 @@ function updateRiff() {
   if (player.y > top && !isSolid(tileAt(player.x + 8, player.y - 2))) player.y -= 1;
   // The drop hits one second in.
   if (player.riffTimer === RIFF_FRAMES - 60) {
-    for (const zombie of zombies) if (zombie.health > 0) damageZombie(zombie, zombie.x < player.x ? -1 : 1, zombie.health);
-    for (const flea of [...fleas]) damageFlea(flea, 999);
-    damageBoss(40);   // bosses are too big to kill with one song
+    for (const zombie of zombies) if (zombie.health > 0) damageZombie(zombie, zombie.x < player.x ? -1 : 1, RIFF_DAMAGE);
+    for (const flea of [...fleas]) damageFlea(flea, RIFF_DAMAGE);
+    damageBoss(RIFF_DAMAGE);   // bosses are too tough to fall to one song
     paintBlobs = [];
   }
 }
@@ -1712,7 +1730,7 @@ let shopRow = 0;
 
 // Everything Kith doesn't own yet.
 const shopItems = () => Object.keys(CONSUMABLES).concat(Object.keys(WEAPONS).filter(id => !ownedWeapons.includes(id))
-  .concat(Object.keys(OUTFITS).filter(id => !progress.ownedOutfits.includes(id))));
+  .concat(Object.keys(OUTFITS).filter(id => !progress.ownedOutfits.includes(id) && !OUTFITS[id].foundOnly)));
 
 function buySelected() {
   const id = shopItems()[shopRow];
@@ -1757,7 +1775,7 @@ function drawShop() {
     const y = 40 + row * ROW_HEIGHT, weapon = WEAPONS[id], outfit = OUTFITS[id], item = CONSUMABLES[id];
     fillRect(24, y, 272, 18, first + row === shopRow ? '#f2c14e' : '#32305c');
     fillRect(25, y + 1, 270, 16, '#2a1c42');
-    if (item) drawConsumable(id, 31, y + 3); else if (weapon) drawWeapon(id, 27, y + 12, -0.5, 1, 0.6); else fillRect(31, y + 4, 10, 10, PALETTE[outfit.colors.Q]);
+    if (item) drawConsumable(id, 31, y + 3); else if (weapon) drawWeapon(id, 27, y + 12, -0.5, 1, 0.6); else fillRect(31, y + 4, 10, 10, PALETTE[outfit.colors.patch ? outfit.colors.r : outfit.colors.Q]);
     label(item ? item.name + ' (have ' + itemCount(id) + ')' : (weapon || outfit).name, 50, y + 8);
     label(item ? item.info : weapon ? 'Weapon: damage ' + weapon.damage : 'Clothes: ' + outfit.info, 50, y + 15, '#c9c4d8', 4.5);
     label('$' + PRICES[id], 290, y + 12, progress.cash >= PRICES[id] ? '#8fc26a' : '#ff7a68', 7, 'right');
@@ -2167,7 +2185,7 @@ const MAP_ROOMS = {
   2: [3, 3], 37: [4, 3], 3: [5, 3], 7: [6, 3], 39: [7, 3], 22: [8, 3], 28: [9, 3],
   0: [2, 4], 1: [3, 4], 21: [4, 4], 36: [6, 4], 35: [7, 4], 29: [9, 4], 42: [10, 4], 23: [11, 4], 24: [12, 4], 30: [13, 4], 31: [14, 4],
   34: [7, 5], 44: [8, 5], 27: [9, 5], 33: [10, 5], 26: [11, 5], 25: [12, 5], 43: [13, 5], 32: [14, 5],
-  48: [13, 6], 47: [14, 6]
+  49: [12, 6], 48: [13, 6], 47: [14, 6]
 };
 // The game remembers something about every room entered (and saves it), so that doubles as the visit list.
 const hasVisited = area => Boolean(savedAreas[area]);
@@ -2521,8 +2539,9 @@ function drawItems() {
     const outfit = OUTFITS[drop.id];
     if (!outfit) { drawWeapon(drop.id, drop.x - 4, drop.y + 10, -0.5); continue; }
     const color = PALETTE[outfit.colors.Q];
-    fillRect(drop.x + 1, drop.y + 2, 8, 10, color);                                         // shirt body
-    fillRect(drop.x - 2, drop.y + 2, 3, 6, color); fillRect(drop.x + 9, drop.y + 2, 3, 6, color);   // sleeves
+    fillRect(drop.x + 1, drop.y + 2, 8, 10, outfit.colors.patch ? PALETTE[outfit.colors.r] : color);   // shirt body
+    const sleeve = outfit.colors.patch ? PALETTE.w : color;
+    fillRect(drop.x - 2, drop.y + 2, 3, 6, sleeve); fillRect(drop.x + 9, drop.y + 2, 3, 6, sleeve);   // sleeves
     fillRect(drop.x + 3, drop.y + 2, 4, 2, PALETTE.k);                                      // collar
   }
   for (const drop of ankhDrops) {
@@ -2666,7 +2685,7 @@ function drawRiff() {
   for (const side of [-7, 3]) fillRect(x + side - beat / 2, y - 23 - beat / 2, 4 + beat, 4 + beat, '#f4f0e6');
 }
 
-Object.assign(PALETTE, {q:'#17131f', j:'#4a3f66'});   // panther black and its sheen
+Object.assign(PALETTE, {q:'#d96a1c', j:'#ffa23c'});   // panther orange and its sheen
 const PANTHER_IMAGES = [
   ['...................qq.qq', 'qq................qqqqqqq', 'q.q...............qqqyqqy', 'q......jjjjjjjjjjqqqqqqqq', 'qq...jjqqqqqqqqqqqqqqqrr.',
    '.qqqqqqqqqqqqqqqqqqqqq...', '....qqqqqqqqqqqqqqqq.....', '...qqq.qq.......qq.qq....', '..qq....qq.....qq...qq...', '.qq......qq...qq.....qq..'],
@@ -2811,7 +2830,8 @@ const ROOM_PROPS = {
     for (let x = 150; x <= 480; x += 66) drawDesk(x);
   },
   science() {
-    drawChalkboard(245, 'ROOM 103', 'DO NOT LICK');
+    box(245, 118, 150, 66, '#8a5030'); box(249, 114, 142, 58, '#1f4a38');
+    ["It's cool to play", 'with mercury.', "It's fun!"].forEach((line, index) => sign(line, 320, FLOOR_Y - 98 + index * 14, '#f4f0e6', 6));
     for (let x = 140; x <= 430; x += 96) {   // lab benches with bubbling flasks
       box(x, 24, 64, 24, '#2b2838'); box(x - 2, 27, 68, 4, '#c9c4d8');
       box(x + 12, 40, 6, 6, '#d8d8e8'); box(x + 8, 35, 14, 8, '#8fc26a'); box(x + 40, 36, 10, 9, '#4fd0e0');
@@ -2860,6 +2880,17 @@ const ROOM_PROPS = {
     box(48, 156, 240, 8, '#f2c14e'); box(48, 12, 240, 12, '#8a5030');
     ctx.fillStyle = 'rgba(255,240,170,' + (0.1 + Math.sin(frameCount / 40) * 0.04) + ')';
     ctx.beginPath(); ctx.moveTo(168, FLOOR_Y - 148); ctx.lineTo(126, FLOOR_Y - 12); ctx.lineTo(210, FLOOR_Y - 12); ctx.fill();   // spotlight
+    box(48, 184, 240, 4, '#8a90a8'); box(48, 174, 240, 3, '#565a6e');              // lighting truss
+    for (let x = 48; x < 288; x += 12) box(x, 182, 2, 10, '#565a6e');
+    ['255,80,90', '255,215,90', '90,200,255', '190,110,255'].forEach((color, index) => {
+      const x = 76 + index * 62, aim = x + Math.sin(frameCount / 55 + index * 1.7) * 30;   // each beam sweeps in turn
+      ctx.fillStyle = 'rgba(' + color + ',.17)';
+      ctx.beginPath(); ctx.moveTo(x - 4, FLOOR_Y - 163); ctx.lineTo(x + 4, FLOOR_Y - 163);
+      ctx.lineTo(aim + 24, FLOOR_Y - 12); ctx.lineTo(aim - 24, FLOOR_Y - 12); ctx.fill();
+      ctx.fillStyle = 'rgba(' + color + ',.35)'; ctx.fillRect(aim - 24, FLOOR_Y - 14, 48, 3);      // pool of light
+      box(x - 7, 176, 14, 12, PALETTE.k); box(x - 5, 166, 10, 3, 'rgb(' + color + ')');   // the lamp itself
+    });
+    for (let x = 62; x < 280; x += 24) { box(x, 17, 8, 5, PALETTE.k); box(x + 2, 17, 4, 2, '#fff0a8'); }   // footlights
     sign('AUDITORIUM', 400, FLOOR_Y - 250);
     for (let x = 300; x < 750; x += 28) { box(x, 24, 20, 16, '#7a2f3a'); box(x + 2, 10, 16, 4, '#a32438'); box(x + 4, 6, 3, 6, PALETTE.k); }   // front row
     // Seats on the platforms that can be climbed.
@@ -3708,8 +3739,8 @@ function drawPosters() {
     ctx.textAlign = 'center'; ctx.font = "6px 'Press Start 2P', monospace"; ctx.fillStyle = '#a32438';
     ctx.fillText('Go', left + 26, top + 12);
     ctx.font = "5px 'Press Start 2P', monospace"; ctx.fillText('Panthers!', left + 26, top + 21);
-    fillRect(left + 18, top + 25, 16, 5, PALETTE.k); fillRect(left + 31, top + 22, 6, 6, PALETTE.k);   // panther mascot
-    fillRect(left + 34, top + 24, 1, 1, '#f2c14e'); fillRect(left + 19, top + 29, 2, 3, PALETTE.k); fillRect(left + 30, top + 29, 2, 3, PALETTE.k);
+    fillRect(left + 18, top + 25, 16, 5, PALETTE.q); fillRect(left + 31, top + 22, 6, 6, PALETTE.q);   // panther mascot
+    fillRect(left + 34, top + 24, 1, 1, PALETTE.k); fillRect(left + 19, top + 29, 2, 3, PALETTE.q); fillRect(left + 30, top + 29, 2, 3, PALETTE.q);
   }
 }
 
