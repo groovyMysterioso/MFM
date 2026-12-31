@@ -1,0 +1,1838 @@
+<!doctype html>
+<html lang="en">
+        <head>
+                <meta charset="utf-8" />
+                <meta
+                        name="viewport"
+                        content="width=device-width, initial-scale=1, viewport-fit=cover"
+                />
+                <title>Hell Period</title>
+                <meta
+                        name="claude:search"
+                        content="A playable 16-bit style side-scrolling metroidvania demo. A high school kid fights zombie classmates with a jump rope whip and finger-snapped pennies, after a portal to hell opens in the school. Keyboard and touch controls, pixel art."
+                />
+                <link
+                        href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap"
+                        rel="stylesheet"
+                />
+                <style>
+                        :root {
+                                color-scheme: light;
+                                --bg: #e9e4f0;
+                                --ink: #24143a;
+                                box-sizing: border-box;
+                                padding-top: env(safe-area-inset-top, 0px);
+                                padding-bottom: env(
+                                        safe-area-inset-bottom,
+                                        0px
+                                );
+                        }
+                        @media (prefers-color-scheme: dark) {
+                                :root:not([data-theme="light"]) {
+                                        color-scheme: dark;
+                                        --bg: #150b24;
+                                        --ink: #f3e9d2;
+                                }
+                        }
+                        :root[data-theme="dark"] {
+                                color-scheme: dark;
+                                --bg: #150b24;
+                                --ink: #f3e9d2;
+                        }
+                        body {
+                                margin: 0;
+                                background: var(--bg);
+                                color: var(--ink);
+                                font:
+                                        9px/2 "Press Start 2P",
+                                        monospace;
+                                text-align: center;
+                                touch-action: none;
+                                user-select: none;
+                                -webkit-user-select: none;
+                        }
+                        canvas {
+                                display: block;
+                                margin: 8px auto;
+                                width: min(100%, 960px, 150vh);
+                                aspect-ratio: 16/9;
+                                image-rendering: pixelated;
+                                border: 3px solid var(--ink);
+                                box-sizing: border-box;
+                        }
+                        p {
+                                margin: 6px 8px;
+                        }
+                        #pad {
+                                display: none;
+                                justify-content: space-between;
+                                padding: 4px 10px;
+                        }
+                        #pad button {
+                                font: inherit;
+                                color: var(--ink);
+                                background: none;
+                                border: 3px solid var(--ink);
+                                min-width: 52px;
+                                height: 56px;
+                                margin: 2px;
+                        }
+                        @media (pointer: coarse) {
+                                #pad {
+                                        display: flex;
+                                }
+                        }
+                </style>
+        </head>
+        <body>
+                <canvas
+                        id="c"
+                        width="320"
+                        height="180"
+                        aria-label="Game screen"
+                ></canvas>
+                <p>
+                        Move: arrows or A D. Jump: Space. Whip: J or X. Snap
+                        penny: K or C. Start: Enter.
+                </p>
+                <div id="pad">
+                        <div>
+                                <button data-k="l">◀</button
+                                ><button data-k="r">▶</button>
+                        </div>
+                        <div>
+                                <button data-k="s">Snap</button
+                                ><button data-k="w">Whip</button
+                                ><button data-k="j">Jump</button>
+                        </div>
+                </div>
+                <script>
+                        const canvas = document.getElementById("c");
+                        const ctx = canvas.getContext("2d");
+                        ctx.imageSmoothingEnabled = false;
+
+                        const TILE_SIZE = 16,
+                                MAP_COLUMNS = 96,
+                                MAP_ROWS = 23;
+                        const SCREEN_WIDTH = 320,
+                                SCREEN_HEIGHT = 180;
+                        const EMPTY = 0,
+                                WALL = 1,
+                                PLATFORM = 2,
+                                GATE = 3; // tile types
+                        const GRAVITY = 0.25,
+                                MAX_FALL_SPEED = 6;
+
+                        // ---------- Pixel art ----------
+                        // Each letter in a sprite drawing stands for one of these colors. Dots are transparent.
+                        const PALETTE = {
+                                k: "#1a1026",
+                                s: "#f0b58a",
+                                h: "#6b3a22",
+                                r: "#d8344a",
+                                b: "#3656a8",
+                                w: "#f4f0e6",
+                                z: "#8fc26a",
+                                d: "#4b6b3c",
+                                p: "#7a4aa0",
+                                y: "#f2c14e",
+                                t: "#2f8f86",
+                                g: "#565a6e",
+                                e: "#ff3b3b",
+                        };
+
+                        function makeSprite(rows) {
+                                const image = document.createElement("canvas");
+                                image.width = rows[0].length + 2;
+                                image.height = rows.length + 2;
+                                const imageCtx = image.getContext("2d");
+                                const drawPixel = (x, y, color) => {
+                                        imageCtx.fillStyle = color;
+                                        imageCtx.fillRect(x, y, 1, 1);
+                                };
+                                // First pass stamps a dark pixel on all four sides of every pixel, which makes the outline.
+                                rows.forEach((row, y) =>
+                                        [...row].forEach((letter, x) => {
+                                                if (PALETTE[letter])
+                                                        for (const [dx, dy] of [
+                                                                [0, 1],
+                                                                [2, 1],
+                                                                [1, 0],
+                                                                [1, 2],
+                                                        ])
+                                                                drawPixel(
+                                                                        x + dx,
+                                                                        y + dy,
+                                                                        PALETTE.k,
+                                                                );
+                                        }),
+                                );
+                                // Second pass paints the real colors on top.
+                                rows.forEach((row, y) =>
+                                        [...row].forEach((letter, x) => {
+                                                if (PALETTE[letter])
+                                                        drawPixel(
+                                                                x + 1,
+                                                                y + 1,
+                                                                PALETTE[letter],
+                                                        );
+                                        }),
+                                );
+                                return image;
+                        }
+
+                        const HERO_BODY = [
+                                "....hhhh....",
+                                "..hhhhhhhh..",
+                                "..hhhhhhhhh.",
+                                "..hhsssssh..",
+                                "..hsssksks..",
+                                "..hsssssss..",
+                                "...ssssss...",
+                                "..rrrwwrr...",
+                                ".rrrrwwrrr..",
+                                ".rrrrwwrrr..",
+                                ".srrrwwrrs..",
+                                ".s.rrwwrr.s.",
+                                "...bbbbbb...",
+                                "...bbbbbb...",
+                        ];
+                        // Two leg poses: standing and stepping.
+                        const LEG_POSES = [
+                                [
+                                        "...bb..bb...",
+                                        "...bb..bb...",
+                                        "...bb..bb...",
+                                        "...ww..ww...",
+                                        "..www..www..",
+                                        "............",
+                                ],
+                                [
+                                        "....bbbb....",
+                                        "...bbbbbb...",
+                                        "..bb....bb..",
+                                        "..bb....bb..",
+                                        ".www....www.",
+                                        "............",
+                                ],
+                        ];
+                        // "S" is a placeholder that is swapped for each zombie's shirt color.
+                        const ZOMBIE_BODY = [
+                                "....dddd....",
+                                "..dddddddd..",
+                                "..dzzzzzzd..",
+                                "..zzzzzzzz..",
+                                "..zzzezzez..",
+                                "..zzzzzzzz..",
+                                "...zzkkkz...",
+                                "..SSSSSS....",
+                                ".SSSSSSSzzzz",
+                                ".SSSSSSSzzzz",
+                                ".SSSSSSS....",
+                                "..SSSSSS....",
+                                "...gggggg...",
+                                "...gggggg...",
+                        ];
+
+                        const heroFrames = LEG_POSES.map((legs) =>
+                                makeSprite(HERO_BODY.concat(legs)),
+                        );
+                        const zombieFrames = ["p", "t", "y"].map((shirtColor) =>
+                                LEG_POSES.map((legs) => {
+                                        const zombieLegs = legs.map((row) =>
+                                                row
+                                                        .replace(/b/g, "g")
+                                                        .replace(/w/g, "d"),
+                                        );
+                                        return makeSprite(
+                                                ZOMBIE_BODY.concat(
+                                                        zombieLegs,
+                                                ).map((row) =>
+                                                        row.replace(
+                                                                /S/g,
+                                                                shirtColor,
+                                                        ),
+                                                ),
+                                        );
+                                }),
+                        );
+
+                        const ankhImage = makeSprite([
+                                "..yyy..",
+                                ".y...y.",
+                                ".y...y.",
+                                "..yyy..",
+                                "yyyyyyy",
+                                "...y...",
+                                "...y...",
+                                "...y...",
+                        ]);
+
+                        // The boss before and after her transformation. She is drawn at double size.
+                        const WOMAN_IMAGE = makeSprite([
+                                "......hhhh......",
+                                ".....hhhhhh.....",
+                                "....hhhhhhhh....",
+                                "....hsssssshh...",
+                                "....kwksskwk....",
+                                "....ssssssss....",
+                                ".....ssrrss.....",
+                                "....pppppppp....",
+                                "..ssppppppppss..",
+                                ".sssppppppppsss.",
+                                "ssssppppppppssss",
+                                "ssss.pppppp.ssss",
+                                "sss..pppppp..sss",
+                                ".ss.pppppppp.ss.",
+                                ".ss.pppppppp.ss.",
+                                "....pppppppp....",
+                                "...pppppppppp...",
+                                ".....ss..ss.....",
+                                ".....ss..ss.....",
+                                "....kkk..kkk....",
+                        ]);
+                        // Two wing poses. The sagging lower edge of each wing is her flabby arms.
+                        const BAT_IMAGES = [
+                                [
+                                        "ss....................ss",
+                                        "sss......h....h......sss",
+                                        "ssss.....hhhhhh.....ssss",
+                                        "sssss...hhhhhhhh...sssss",
+                                        "ssssssss.kwkkwk.ssssssss",
+                                        "sssssssssssssssssssssss.",
+                                        "ssssssssppsrrsppssssssss",
+                                        "ssssssssppppppppssssssss",
+                                        ".sss.sssppppppppsss.sss.",
+                                        "..s...ss.pppppp.ss...s..",
+                                        ".........pp..pp.........",
+                                ],
+                                [
+                                        ".........h....h.........",
+                                        ".........hhhhhh.........",
+                                        "........hhhhhhhh........",
+                                        ".........kwkkwk.........",
+                                        ".....sssssssssssssss....",
+                                        "...ssssssppsrrsppssssss.",
+                                        "..sssssssppppppppsssssss",
+                                        ".ssssssssppppppppssssssss",
+                                        "sssss.sss.pppppp.sss.sssss",
+                                        "ssss...ss..pp..pp..ss..ssss",
+                                        ".ss......................ss",
+                                ],
+                        ].map((rows) => {
+                                const width = Math.max(
+                                        ...rows.map((row) => row.length),
+                                );
+                                return makeSprite(
+                                        rows.map((row) =>
+                                                row.padEnd(width, "."),
+                                        ),
+                                );
+                        });
+
+                        // ---------- Game state ----------
+                        let levelMap,
+                                zombies,
+                                pennyShots,
+                                ankhDrops,
+                                lamps,
+                                boss,
+                                player,
+                                camera,
+                                checkpoint;
+                        let heldKeys = {},
+                                justPressed = {}; // justPressed is cleared after every update
+                        let gameState = "title"; // 'title', 'play' or 'win'
+                        let frameCount = 0,
+                                message = "",
+                                messageTimer = 0;
+                        let gateOpen, hasPennies, audioContext;
+
+                        const PENNY_PICKUP = {
+                                x: 8 * TILE_SIZE,
+                                y: 10 * TILE_SIZE - 10,
+                                w: 8,
+                                h: 8,
+                        };
+                        const GATE_SWITCH = { x: 952, y: 274, w: 8, h: 12 };
+
+                        function fillTiles(
+                                firstColumn,
+                                firstRow,
+                                lastColumn,
+                                lastRow,
+                                tileType,
+                        ) {
+                                for (let row = firstRow; row <= lastRow; row++)
+                                        for (
+                                                let column = firstColumn;
+                                                column <= lastColumn;
+                                                column++
+                                        )
+                                                levelMap[row][column] =
+                                                        tileType;
+                        }
+
+                        function resetGame() {
+                                levelMap = Array.from(
+                                        { length: MAP_ROWS },
+                                        () => Array(MAP_COLUMNS).fill(EMPTY),
+                                );
+                                fillTiles(0, 0, 95, 0, WALL); // ceiling
+                                fillTiles(0, 0, 0, 22, WALL); // left edge
+                                fillTiles(95, 0, 95, 22, WALL); // right edge
+                                fillTiles(0, 21, 95, 22, WALL); // ground floor
+                                fillTiles(60, 1, 60, 17, WALL); // wall above the gym gate
+                                fillTiles(60, 18, 60, 20, GATE);
+                                // Platforms as [first column, last column, row]
+                                [
+                                        [34, 37, 18],
+                                        [40, 43, 15],
+                                        [34, 37, 12],
+                                        [6, 30, 10],
+                                        [64, 68, 18],
+                                        [70, 73, 15],
+                                        [82, 86, 18],
+                                ].forEach(([first, last, row]) =>
+                                        fillTiles(
+                                                first,
+                                                row,
+                                                last,
+                                                row,
+                                                PLATFORM,
+                                        ),
+                                );
+
+                                // Zombie starting spots as [column, row of the floor they stand on]
+                                zombies = [
+                                        [18, 21],
+                                        [27, 21],
+                                        [48, 21],
+                                        [55, 21],
+                                        [22, 10],
+                                        [14, 10],
+                                        [68, 21],
+                                        [72, 15],
+                                ].map(([column, row], index) => ({
+                                        x: column * TILE_SIZE,
+                                        y: row * TILE_SIZE - 20,
+                                        w: 10,
+                                        h: 20,
+                                        vx: 0,
+                                        vy: 0,
+                                        health: index > 5 ? 3 : 2, // gym zombies are tougher
+                                        facing: index % 2 ? 1 : -1,
+                                        homeX: column * TILE_SIZE,
+                                        colorIndex: index % 3,
+                                        hurtTimer: 0,
+                                        lastWhipId: 0,
+                                }));
+                                // Hall lights as [column, row of the floor below them]
+                                lamps = [
+                                        [8, 21],
+                                        [16, 21],
+                                        [31, 21],
+                                        [45, 21],
+                                        [52, 21],
+                                        [26, 10],
+                                        [18, 10],
+                                        [12, 10],
+                                        [57, 21],
+                                        [65, 21],
+                                        [71, 21],
+                                        [78, 21],
+                                        [92, 21],
+                                ].map(([column, row]) => ({
+                                        x: column * TILE_SIZE + 4,
+                                        y: row * TILE_SIZE - 20,
+                                        w: 8,
+                                        h: 12,
+                                        relightTimer: 0,
+                                }));
+                                pennyShots = [];
+                                ankhDrops = [];
+                                gateOpen = false;
+                                hasPennies = false;
+                                checkpoint = { x: 48, y: 316 };
+                                spawnPlayer();
+                                camera = { x: 0, y: 200 };
+                        }
+
+                        // Puts the boss back in human form and reopens the arena.
+                        function resetBoss() {
+                                boss = {
+                                        x: 88 * TILE_SIZE,
+                                        y: 21 * TILE_SIZE - 40,
+                                        w: 24,
+                                        h: 40,
+                                        vx: 0,
+                                        vy: 0,
+                                        state: "waiting",
+                                        timer: 0,
+                                        health: 16,
+                                        hurtTimer: 0,
+                                        lastWhipId: 0,
+                                };
+                                fillTiles(75, 1, 75, 20, EMPTY);
+                        }
+
+                        function spawnPlayer() {
+                                resetBoss();
+                                player = {
+                                        x: checkpoint.x,
+                                        y: checkpoint.y,
+                                        w: 10,
+                                        h: 20,
+                                        vx: 0,
+                                        vy: 0,
+                                        facing: 1,
+                                        health: 5,
+                                        invincibleTimer: 60,
+                                        whipTimer: 0,
+                                        whipId: 0,
+                                        snapCooldown: 0,
+                                        onGround: false,
+                                        coyoteTimer: 0,
+                                        ankhs: hasPennies ? 10 : 0,
+                                };
+                                for (const lamp of lamps) lamp.relightTimer = 0;
+                        }
+
+                        function showMessage(words) {
+                                message = words;
+                                messageTimer = 240;
+                        }
+
+                        function playBeep(
+                                frequency,
+                                duration = 0.08,
+                                waveShape = "square",
+                        ) {
+                                if (!audioContext) return;
+                                const oscillator =
+                                        audioContext.createOscillator();
+                                const volume = audioContext.createGain();
+                                oscillator.type = waveShape;
+                                oscillator.frequency.value = frequency;
+                                volume.gain.value = 0.04;
+                                volume.gain.exponentialRampToValueAtTime(
+                                        0.001,
+                                        audioContext.currentTime + duration,
+                                );
+                                oscillator
+                                        .connect(volume)
+                                        .connect(audioContext.destination);
+                                oscillator.start();
+                                oscillator.stop(
+                                        audioContext.currentTime + duration,
+                                );
+                        }
+
+                        // ---------- Physics ----------
+                        const tileAt = (x, y) =>
+                                (levelMap[Math.floor(y / TILE_SIZE)] || [])[
+                                        Math.floor(x / TILE_SIZE)
+                                ];
+                        const isSolid = (tileType) =>
+                                tileType === WALL || tileType === GATE;
+                        const overlaps = (a, b) =>
+                                a.x < b.x + b.w &&
+                                a.x + a.w > b.x &&
+                                a.y < b.y + b.h &&
+                                a.y + a.h > b.y;
+
+                        // Moves a player or zombie, horizontally first and then vertically, stopping at tiles.
+                        function moveActor(actor) {
+                                actor.x += actor.vx;
+                                if (actor.vx) {
+                                        const leadingX =
+                                                actor.vx > 0
+                                                        ? actor.x + actor.w
+                                                        : actor.x;
+                                        for (const checkY of [
+                                                actor.y,
+                                                actor.y + actor.h / 2,
+                                                actor.y + actor.h - 1,
+                                        ]) {
+                                                if (
+                                                        isSolid(
+                                                                tileAt(
+                                                                        leadingX,
+                                                                        checkY,
+                                                                ),
+                                                        )
+                                                ) {
+                                                        const column =
+                                                                Math.floor(
+                                                                        leadingX /
+                                                                                TILE_SIZE,
+                                                                );
+                                                        actor.x =
+                                                                actor.vx > 0
+                                                                        ? column *
+                                                                                  TILE_SIZE -
+                                                                          actor.w -
+                                                                          0.01
+                                                                        : (column +
+                                                                                  1) *
+                                                                          TILE_SIZE;
+                                                        actor.hitWall = true;
+                                                        break;
+                                                }
+                                        }
+                                }
+                                const previousFootY = actor.y + actor.h;
+                                actor.y += actor.vy;
+                                actor.onGround = false;
+                                for (const checkX of [
+                                        actor.x + 1,
+                                        actor.x + actor.w - 1,
+                                ]) {
+                                        if (actor.vy >= 0) {
+                                                const footY = actor.y + actor.h;
+                                                const tileType = tileAt(
+                                                        checkX,
+                                                        footY,
+                                                );
+                                                const tileTopY =
+                                                        Math.floor(
+                                                                footY /
+                                                                        TILE_SIZE,
+                                                        ) * TILE_SIZE;
+                                                // Platforms are one-way: they only catch feet that were already above them.
+                                                if (
+                                                        tileType &&
+                                                        (tileType !==
+                                                                PLATFORM ||
+                                                                previousFootY <=
+                                                                        tileTopY +
+                                                                                0.5)
+                                                ) {
+                                                        actor.y =
+                                                                tileTopY -
+                                                                actor.h;
+                                                        actor.vy = 0;
+                                                        actor.onGround = true;
+                                                }
+                                        } else if (
+                                                isSolid(tileAt(checkX, actor.y))
+                                        ) {
+                                                actor.y =
+                                                        (Math.floor(
+                                                                actor.y /
+                                                                        TILE_SIZE,
+                                                        ) +
+                                                                1) *
+                                                        TILE_SIZE;
+                                                actor.vy = 0;
+                                        }
+                                }
+                        }
+
+                        function damageZombie(zombie, knockDirection) {
+                                zombie.health--;
+                                zombie.hurtTimer = 18;
+                                zombie.vx = knockDirection * 2.5;
+                                zombie.vy = -1.5;
+                                playBeep(160, 0.12, "sawtooth");
+                        }
+
+                        // A broken light drops an ankh, then comes back after 15 seconds.
+                        function breakLamp(lamp) {
+                                lamp.relightTimer = 900;
+                                ankhDrops.push({
+                                        x: lamp.x,
+                                        y: lamp.y,
+                                        w: 8,
+                                        h: 8,
+                                        vx: 0,
+                                        vy: -2,
+                                });
+                                playBeep(1500, 0.08, "triangle");
+                        }
+
+                        function damageBoss() {
+                                if (
+                                        boss.state !== "hover" &&
+                                        boss.state !== "swoop"
+                                )
+                                        return; // safe while transforming
+                                boss.health--;
+                                boss.hurtTimer = 20;
+                                playBeep(220, 0.15, "sawtooth");
+                                if (boss.health <= 0) {
+                                        boss.state = "dead";
+                                        fillTiles(75, 1, 75, 20, EMPTY);
+                                        showMessage(
+                                                "Mrs. Graves is gone. Into the portal!",
+                                        );
+                                }
+                        }
+
+                        // waiting -> transforming -> hover <-> swoop -> dead
+                        function updateBoss() {
+                                if (boss.hurtTimer) boss.hurtTimer--;
+                                if (boss.state === "dead") return;
+                                if (boss.state === "waiting") {
+                                        if (player.x > 80 * TILE_SIZE) {
+                                                boss.state = "transforming";
+                                                boss.timer = 120;
+                                                fillTiles(75, 1, 75, 20, GATE); // lock the player in
+                                                showMessage(
+                                                        "MRS. GRAVES: No hall pass?!",
+                                                );
+                                                playBeep(70, 1.5, "sawtooth");
+                                        }
+                                        return;
+                                }
+                                boss.timer--;
+                                const isEnraged = boss.health <= 8;
+                                if (boss.state === "transforming") {
+                                        if (boss.timer <= 0) {
+                                                boss.state = "hover";
+                                                boss.timer = 100;
+                                                boss.w = 40;
+                                                boss.h = 20;
+                                                boss.x -= 8;
+                                        }
+                                        return;
+                                }
+                                if (boss.state === "hover") {
+                                        // Drift above the player while bobbing.
+                                        boss.x += Math.max(
+                                                -1.4,
+                                                Math.min(
+                                                        1.4,
+                                                        (player.x -
+                                                                15 -
+                                                                boss.x) *
+                                                                0.03,
+                                                ),
+                                        );
+                                        boss.y +=
+                                                (254 +
+                                                        Math.sin(
+                                                                frameCount / 14,
+                                                        ) *
+                                                                10 -
+                                                        boss.y) *
+                                                0.05;
+                                        if (boss.timer <= 0) {
+                                                // Aim one dive at where the player is right now, so it can be dodged.
+                                                const diveFrames = isEnraged
+                                                        ? 34
+                                                        : 46;
+                                                boss.state = "swoop";
+                                                boss.timer = diveFrames * 2;
+                                                boss.vx =
+                                                        (player.x -
+                                                                15 -
+                                                                boss.x) /
+                                                        diveFrames;
+                                                boss.vy =
+                                                        ((314 - boss.y) /
+                                                                diveFrames) *
+                                                        2;
+                                                boss.gravity =
+                                                        boss.vy / diveFrames; // slows the dive, then lifts her back up
+                                                playBeep(900, 0.3, "sawtooth");
+                                        }
+                                } else {
+                                        boss.x += boss.vx;
+                                        boss.y += boss.vy;
+                                        boss.vy -= boss.gravity;
+                                        if (boss.timer <= 0) {
+                                                boss.state = "hover";
+                                                boss.timer = isEnraged
+                                                        ? 55
+                                                        : 100;
+                                        }
+                                }
+                                boss.x = Math.max(
+                                        76 * TILE_SIZE,
+                                        Math.min(
+                                                95 * TILE_SIZE - boss.w,
+                                                boss.x,
+                                        ),
+                                );
+                                if (
+                                        !player.invincibleTimer &&
+                                        overlaps(player, boss)
+                                )
+                                        hurtPlayer(boss.x + boss.w / 2);
+                        }
+
+                        function hurtPlayer(sourceX) {
+                                player.health--;
+                                player.invincibleTimer = 70;
+                                player.vx = player.x < sourceX ? -2.5 : 2.5;
+                                player.vy = -2.5;
+                                playBeep(110, 0.25, "sawtooth");
+                        }
+
+                        // ---------- Update (60 times per second) ----------
+                        function updatePlayer() {
+                                const moveDirection =
+                                        (heldKeys.right ? 1 : 0) -
+                                        (heldKeys.left ? 1 : 0);
+                                if (moveDirection && !player.whipTimer)
+                                        player.facing = moveDirection;
+                                // Steering is locked for a moment after being hit so the knockback is felt.
+                                if (player.invincibleTimer < 45)
+                                        player.vx = moveDirection * 1.6;
+                                // "Coyote time": you can still jump for a few frames after walking off a ledge.
+                                player.coyoteTimer = player.onGround
+                                        ? 7
+                                        : player.coyoteTimer - 1;
+                                if (
+                                        justPressed.jump &&
+                                        player.coyoteTimer > 0
+                                ) {
+                                        player.vy = -5.2;
+                                        player.coyoteTimer = 0;
+                                        playBeep(420);
+                                }
+                                // Letting go of jump early gives a shorter hop.
+                                if (!heldKeys.jump && player.vy < -2)
+                                        player.vy = -2;
+                                player.vy = Math.min(
+                                        player.vy + GRAVITY,
+                                        MAX_FALL_SPEED,
+                                );
+                                moveActor(player);
+
+                                if (justPressed.whip && !player.whipTimer) {
+                                        player.whipTimer = 20;
+                                        player.whipId++;
+                                        playBeep(700, 0.06, "triangle");
+                                }
+                                if (player.whipTimer) {
+                                        player.whipTimer--;
+                                        // The rope only hurts during the middle of the swing.
+                                        if (
+                                                player.whipTimer > 4 &&
+                                                player.whipTimer < 15
+                                        ) {
+                                                const whipBox = {
+                                                        x:
+                                                                player.facing >
+                                                                0
+                                                                        ? player.x +
+                                                                          player.w
+                                                                        : player.x -
+                                                                          36,
+                                                        y: player.y + 4,
+                                                        w: 36,
+                                                        h: 12,
+                                                };
+                                                for (const zombie of zombies)
+                                                        // whipId stops one swing from hitting the same zombie twice.
+                                                        if (
+                                                                zombie.health >
+                                                                        0 &&
+                                                                zombie.lastWhipId !==
+                                                                        player.whipId &&
+                                                                overlaps(
+                                                                        whipBox,
+                                                                        zombie,
+                                                                )
+                                                        ) {
+                                                                zombie.lastWhipId =
+                                                                        player.whipId;
+                                                                damageZombie(
+                                                                        zombie,
+                                                                        player.facing,
+                                                                );
+                                                        }
+                                                for (const lamp of lamps)
+                                                        if (
+                                                                !lamp.relightTimer &&
+                                                                overlaps(
+                                                                        whipBox,
+                                                                        lamp,
+                                                                )
+                                                        )
+                                                                breakLamp(lamp);
+                                                if (
+                                                        boss.lastWhipId !==
+                                                                player.whipId &&
+                                                        overlaps(whipBox, boss)
+                                                ) {
+                                                        boss.lastWhipId =
+                                                                player.whipId;
+                                                        damageBoss();
+                                                }
+                                        }
+                                }
+
+                                if (player.snapCooldown) player.snapCooldown--;
+                                if (justPressed.snap) {
+                                        if (!hasPennies)
+                                                showMessage(
+                                                        "You have no pennies to snap.",
+                                                );
+                                        else if (!player.ankhs)
+                                                showMessage(
+                                                        "No ankhs. Break a hall light.",
+                                                );
+                                        else if (!player.snapCooldown) {
+                                                player.ankhs--;
+                                                player.snapCooldown = 16;
+                                                pennyShots.push({
+                                                        x:
+                                                                player.x +
+                                                                (player.facing >
+                                                                0
+                                                                        ? 10
+                                                                        : -4),
+                                                        y: player.y + 8,
+                                                        w: 4,
+                                                        h: 4,
+                                                        vx: player.facing * 4.5,
+                                                });
+                                                playBeep(1200, 0.05);
+                                        }
+                                }
+                        }
+
+                        function updatePennyShots() {
+                                for (const shot of pennyShots) {
+                                        shot.x += shot.vx;
+                                        if (
+                                                !gateOpen &&
+                                                overlaps(shot, GATE_SWITCH)
+                                        ) {
+                                                gateOpen = true;
+                                                shot.used = true;
+                                                fillTiles(
+                                                        60,
+                                                        18,
+                                                        60,
+                                                        20,
+                                                        EMPTY,
+                                                );
+                                                showMessage(
+                                                        "CLANK! The gym gate is open.",
+                                                );
+                                                playBeep(90, 0.5);
+                                        }
+                                        for (const zombie of zombies)
+                                                if (
+                                                        !shot.used &&
+                                                        zombie.health > 0 &&
+                                                        overlaps(shot, zombie)
+                                                ) {
+                                                        shot.used = true;
+                                                        damageZombie(
+                                                                zombie,
+                                                                Math.sign(
+                                                                        shot.vx,
+                                                                ),
+                                                        );
+                                                }
+                                        if (
+                                                !shot.used &&
+                                                boss.state !== "dead" &&
+                                                overlaps(shot, boss)
+                                        ) {
+                                                shot.used = true;
+                                                damageBoss();
+                                        }
+                                        for (const lamp of lamps)
+                                                if (
+                                                        !shot.used &&
+                                                        !lamp.relightTimer &&
+                                                        overlaps(shot, lamp)
+                                                ) {
+                                                        shot.used = true;
+                                                        breakLamp(lamp);
+                                                }
+                                        if (
+                                                isSolid(
+                                                        tileAt(shot.x, shot.y),
+                                                ) ||
+                                                Math.abs(shot.x - player.x) >
+                                                        260
+                                        )
+                                                shot.used = true;
+                                }
+                                pennyShots = pennyShots.filter(
+                                        (shot) => !shot.used,
+                                );
+                        }
+
+                        function updateZombies() {
+                                for (const zombie of zombies) {
+                                        if (zombie.health <= 0) continue;
+                                        if (zombie.hurtTimer) {
+                                                zombie.hurtTimer--;
+                                                zombie.vx *= 0.85;
+                                        } else {
+                                                const distanceToPlayer =
+                                                        player.x - zombie.x;
+                                                const isChasing =
+                                                        Math.abs(
+                                                                distanceToPlayer,
+                                                        ) < 100 &&
+                                                        Math.abs(
+                                                                player.y -
+                                                                        zombie.y,
+                                                        ) < 36;
+                                                if (isChasing)
+                                                        zombie.facing =
+                                                                Math.sign(
+                                                                        distanceToPlayer,
+                                                                ) || 1;
+                                                else if (
+                                                        Math.abs(
+                                                                zombie.x -
+                                                                        zombie.homeX,
+                                                        ) > 40
+                                                )
+                                                        zombie.facing =
+                                                                Math.sign(
+                                                                        zombie.homeX -
+                                                                                zombie.x,
+                                                                );
+                                                // Look just past the feet so zombies don't walk off ledges.
+                                                const aheadX =
+                                                        zombie.facing > 0
+                                                                ? zombie.x +
+                                                                  zombie.w +
+                                                                  2
+                                                                : zombie.x - 2;
+                                                if (
+                                                        zombie.onGround &&
+                                                        !tileAt(
+                                                                aheadX,
+                                                                zombie.y +
+                                                                        zombie.h +
+                                                                        2,
+                                                        )
+                                                ) {
+                                                        zombie.vx = 0;
+                                                        if (!isChasing)
+                                                                zombie.facing *=
+                                                                        -1;
+                                                } else
+                                                        zombie.vx =
+                                                                zombie.facing *
+                                                                (isChasing
+                                                                        ? 0.7
+                                                                        : 0.35);
+                                        }
+                                        zombie.hitWall = false;
+                                        zombie.vy = Math.min(
+                                                zombie.vy + GRAVITY,
+                                                MAX_FALL_SPEED,
+                                        );
+                                        moveActor(zombie);
+                                        if (zombie.hitWall && !zombie.hurtTimer)
+                                                zombie.facing *= -1;
+
+                                        if (
+                                                !player.invincibleTimer &&
+                                                !zombie.hurtTimer &&
+                                                overlaps(player, zombie)
+                                        )
+                                                hurtPlayer(zombie.x);
+                                }
+                        }
+
+                        // Pickups, checkpoints, death and winning.
+                        function updateProgress() {
+                                if (player.invincibleTimer)
+                                        player.invincibleTimer--;
+                                for (const lamp of lamps)
+                                        if (lamp.relightTimer)
+                                                lamp.relightTimer--;
+                                for (const ankh of ankhDrops) {
+                                        ankh.vy = Math.min(ankh.vy + 0.15, 1.5); // ankhs float down gently
+                                        moveActor(ankh);
+                                        if (overlaps(player, ankh)) {
+                                                ankh.used = true;
+                                                player.ankhs = Math.min(
+                                                        player.ankhs + 5,
+                                                        40,
+                                                );
+                                                playBeep(950);
+                                        }
+                                }
+                                ankhDrops = ankhDrops.filter(
+                                        (ankh) => !ankh.used,
+                                );
+                                if (
+                                        !hasPennies &&
+                                        overlaps(player, PENNY_PICKUP)
+                                ) {
+                                        hasPennies = true;
+                                        player.ankhs += 10;
+                                        player.health = 5;
+                                        checkpoint = {
+                                                x: player.x,
+                                                y: player.y,
+                                        };
+                                        showMessage(
+                                                "Lucky pennies! Each snap costs 1 ankh.",
+                                        );
+                                        playBeep(880, 0.3);
+                                }
+                                if (
+                                        gateOpen &&
+                                        player.x > 62 * TILE_SIZE &&
+                                        checkpoint.x < 62 * TILE_SIZE
+                                ) {
+                                        checkpoint = {
+                                                x: 62 * TILE_SIZE,
+                                                y: 316,
+                                        };
+                                        player.health = 5;
+                                        showMessage(
+                                                "Checkpoint. Find the portal.",
+                                        );
+                                }
+                                if (
+                                        gateOpen &&
+                                        player.x > 73 * TILE_SIZE &&
+                                        checkpoint.x < 73 * TILE_SIZE
+                                )
+                                        checkpoint = {
+                                                x: 73 * TILE_SIZE,
+                                                y: 316,
+                                        };
+                                if (
+                                        !hasPennies &&
+                                        player.x > 52 * TILE_SIZE &&
+                                        !messageTimer
+                                )
+                                        showMessage(
+                                                "Locked. Maybe check upstairs...",
+                                        );
+                                if (player.health <= 0) {
+                                        spawnPlayer();
+                                        showMessage(
+                                                "Detention! Back to the checkpoint.",
+                                        );
+                                }
+                                if (
+                                        boss.state === "dead" &&
+                                        player.x > 89 * TILE_SIZE &&
+                                        player.y > 17 * TILE_SIZE
+                                )
+                                        gameState = "win";
+                        }
+
+                        // The camera eases toward the player, looking a little ahead, and stays inside the map.
+                        function updateCamera() {
+                                // During the boss fight the camera holds still on the arena.
+                                const isBossFight =
+                                        boss.state !== "waiting" &&
+                                        boss.state !== "dead";
+                                const targetX = isBossFight
+                                        ? 75 * TILE_SIZE
+                                        : Math.max(
+                                                  0,
+                                                  Math.min(
+                                                          MAP_COLUMNS *
+                                                                  TILE_SIZE -
+                                                                  SCREEN_WIDTH,
+                                                          player.x -
+                                                                  160 +
+                                                                  player.facing *
+                                                                          30,
+                                                  ),
+                                          );
+                                const targetY = Math.max(
+                                        0,
+                                        Math.min(
+                                                MAP_ROWS * TILE_SIZE -
+                                                        SCREEN_HEIGHT,
+                                                player.y - 100,
+                                        ),
+                                );
+                                camera.x += (targetX - camera.x) * 0.1;
+                                camera.y += (targetY - camera.y) * 0.15;
+                        }
+
+                        function update() {
+                                frameCount++;
+                                if (messageTimer) messageTimer--;
+                                if (gameState !== "play") {
+                                        if (
+                                                justPressed.start ||
+                                                justPressed.jump
+                                        ) {
+                                                // Browsers only allow sound after the player has pressed something.
+                                                const AudioClass =
+                                                        window.AudioContext ||
+                                                        window.webkitAudioContext;
+                                                if (!audioContext && AudioClass)
+                                                        audioContext =
+                                                                new AudioClass();
+                                                resetGame();
+                                                gameState = "play";
+                                                showMessage(
+                                                        "Something is wrong. Head east.",
+                                                );
+                                        }
+                                } else {
+                                        updatePlayer();
+                                        updatePennyShots();
+                                        updateZombies();
+                                        updateBoss();
+                                        updateProgress();
+                                        updateCamera();
+                                }
+                                justPressed = {};
+                        }
+
+                        // ---------- Drawing ----------
+                        function fillRect(x, y, width, height, color) {
+                                ctx.fillStyle = color;
+                                ctx.fillRect(
+                                        Math.floor(x),
+                                        Math.floor(y),
+                                        width,
+                                        height,
+                                );
+                        }
+
+                        function drawText(
+                                words,
+                                y,
+                                color = "#f4f0e6",
+                                size = 8,
+                        ) {
+                                ctx.font =
+                                        size + "px 'Press Start 2P', monospace";
+                                ctx.textAlign = "center";
+                                ctx.fillStyle = PALETTE.k;
+                                ctx.fillText(words, 161, y + 1); // drop shadow
+                                ctx.fillStyle = color;
+                                ctx.fillText(words, 160, y);
+                        }
+
+                        function drawBackground(cameraX, cameraY) {
+                                const inGym = cameraX + 160 >= 60 * TILE_SIZE;
+                                fillRect(
+                                        0,
+                                        0,
+                                        320,
+                                        180,
+                                        inGym ? "#4a2c3c" : "#32305c",
+                                );
+                                // Windows scroll slower than the level (parallax) and show flames outside.
+                                for (let index = -1; index < 6; index++) {
+                                        const x =
+                                                        index * 96 -
+                                                        ((cameraX * 0.4) % 96),
+                                                y = 50 - cameraY * 0.2;
+                                        fillRect(x + 20, y, 44, 40, PALETTE.k);
+                                        fillRect(
+                                                x + 22,
+                                                y + 2,
+                                                40,
+                                                36,
+                                                "#a32438",
+                                        );
+                                        fillRect(
+                                                x + 22,
+                                                y + 22,
+                                                40,
+                                                16,
+                                                "#e0602c",
+                                        );
+                                        for (let flame = 0; flame < 5; flame++)
+                                                fillRect(
+                                                        x + 24 + flame * 8,
+                                                        y +
+                                                                34 -
+                                                                (Math.sin(
+                                                                        frameCount /
+                                                                                12 +
+                                                                                flame +
+                                                                                index,
+                                                                ) *
+                                                                        5 +
+                                                                        6),
+                                                        3,
+                                                        8,
+                                                        "#f2c14e",
+                                                );
+                                        fillRect(
+                                                x + 41,
+                                                y + 2,
+                                                2,
+                                                36,
+                                                PALETTE.k,
+                                        );
+                                }
+                                // Row of lockers
+                                for (
+                                        let x = -((cameraX * 0.7) % 16);
+                                        x < 320;
+                                        x += 16
+                                ) {
+                                        const y = 290 - cameraY;
+                                        fillRect(
+                                                x,
+                                                y,
+                                                15,
+                                                46,
+                                                inGym ? "#7b3b48" : "#3f6e8c",
+                                        );
+                                        fillRect(x + 3, y + 5, 9, 1, PALETTE.k);
+                                        fillRect(x + 3, y + 8, 9, 1, PALETTE.k);
+                                        fillRect(
+                                                x + 11,
+                                                y + 22,
+                                                2,
+                                                5,
+                                                "#c9c4d8",
+                                        );
+                                }
+                        }
+
+                        // Only the columns currently on screen are drawn.
+                        function drawTiles(cameraX) {
+                                for (let row = 0; row < MAP_ROWS; row++)
+                                        for (
+                                                let column = Math.floor(
+                                                        cameraX / TILE_SIZE,
+                                                );
+                                                column <=
+                                                        (cameraX + 320) /
+                                                                TILE_SIZE &&
+                                                column < MAP_COLUMNS;
+                                                column++
+                                        ) {
+                                                const tileType =
+                                                                levelMap[row][
+                                                                        column
+                                                                ],
+                                                        x = column * TILE_SIZE,
+                                                        y = row * TILE_SIZE;
+                                                if (tileType === WALL) {
+                                                        fillRect(
+                                                                x,
+                                                                y,
+                                                                16,
+                                                                16,
+                                                                "#5c4668",
+                                                        );
+                                                        fillRect(
+                                                                x,
+                                                                y,
+                                                                16,
+                                                                3,
+                                                                "#a98bb0",
+                                                        );
+                                                        fillRect(
+                                                                x,
+                                                                y + 15,
+                                                                16,
+                                                                1,
+                                                                "#2b1b3a",
+                                                        );
+                                                        fillRect(
+                                                                x +
+                                                                        (row % 2
+                                                                                ? 4
+                                                                                : 11),
+                                                                y + 3,
+                                                                1,
+                                                                12,
+                                                                "#2b1b3a",
+                                                        );
+                                                } else if (
+                                                        tileType === PLATFORM
+                                                ) {
+                                                        fillRect(
+                                                                x,
+                                                                y,
+                                                                16,
+                                                                6,
+                                                                "#c98a4b",
+                                                        );
+                                                        fillRect(
+                                                                x,
+                                                                y,
+                                                                16,
+                                                                2,
+                                                                "#f2c178",
+                                                        );
+                                                        fillRect(
+                                                                x + 2,
+                                                                y + 6,
+                                                                2,
+                                                                4,
+                                                                "#565a6e",
+                                                        );
+                                                } else if (tileType === GATE) {
+                                                        fillRect(
+                                                                x,
+                                                                y,
+                                                                16,
+                                                                16,
+                                                                PALETTE.k,
+                                                        );
+                                                        for (
+                                                                let bar = 2;
+                                                                bar < 16;
+                                                                bar += 5
+                                                        )
+                                                                fillRect(
+                                                                        x + bar,
+                                                                        y,
+                                                                        2,
+                                                                        16,
+                                                                        "#c9c4d8",
+                                                                );
+                                                }
+                                        }
+                        }
+
+                        function drawItems() {
+                                fillRect(
+                                        GATE_SWITCH.x - 2,
+                                        GATE_SWITCH.y - 2,
+                                        12,
+                                        16,
+                                        "#c9c4d8",
+                                );
+                                fillRect(
+                                        GATE_SWITCH.x,
+                                        GATE_SWITCH.y + (gateOpen ? 7 : 0),
+                                        8,
+                                        6,
+                                        gateOpen ? "#8fc26a" : "#ff3b3b",
+                                );
+                                if (!hasPennies) {
+                                        const bobY =
+                                                PENNY_PICKUP.y +
+                                                Math.sin(frameCount / 15) * 3;
+                                        fillRect(
+                                                PENNY_PICKUP.x,
+                                                bobY,
+                                                8,
+                                                8,
+                                                "#c8702e",
+                                        );
+                                        fillRect(
+                                                PENNY_PICKUP.x + 2,
+                                                bobY + 2,
+                                                3,
+                                                3,
+                                                "#f2c14e",
+                                        );
+                                        if (frameCount % 40 < 20)
+                                                fillRect(
+                                                        PENNY_PICKUP.x + 9,
+                                                        bobY - 3,
+                                                        2,
+                                                        2,
+                                                        "#f4f0e6",
+                                                );
+                                }
+                                // The portal is a stack of pulsing ovals, largest first.
+                                const ringColors = [
+                                        "#1a1026",
+                                        "#ffe08a",
+                                        "#ff8a2c",
+                                        "#d8344a",
+                                        "#7a2060",
+                                        "#3a1040",
+                                ];
+                                for (
+                                        let ring =
+                                                boss.state === "dead" ? 6 : 0;
+                                        ring > 0;
+                                        ring--
+                                ) {
+                                        ctx.fillStyle = ringColors[ring - 1];
+                                        ctx.beginPath();
+                                        ctx.ellipse(
+                                                90 * TILE_SIZE + 8,
+                                                19 * TILE_SIZE,
+                                                ring * 3 +
+                                                        Math.sin(
+                                                                frameCount / 8 +
+                                                                        ring,
+                                                        ) *
+                                                                2,
+                                                ring * 5.5,
+                                                0,
+                                                0,
+                                                7,
+                                        );
+                                        ctx.fill();
+                                }
+                                for (const lamp of lamps) {
+                                        fillRect(
+                                                lamp.x + 3,
+                                                lamp.y + 10,
+                                                2,
+                                                10,
+                                                "#565a6e",
+                                        ); // post
+                                        fillRect(
+                                                lamp.x,
+                                                lamp.y + 9,
+                                                8,
+                                                2,
+                                                "#c9c4d8",
+                                        ); // bracket
+                                        if (!lamp.relightTimer) {
+                                                const flicker =
+                                                        frameCount % 16 < 8
+                                                                ? "#ffe08a"
+                                                                : "#f4f0e6";
+                                                fillRect(
+                                                        lamp.x - 3,
+                                                        lamp.y - 2,
+                                                        14,
+                                                        13,
+                                                        "rgba(255,224,138,.25)",
+                                                ); // glow
+                                                fillRect(
+                                                        lamp.x + 1,
+                                                        lamp.y + 1,
+                                                        6,
+                                                        8,
+                                                        flicker,
+                                                );
+                                        }
+                                }
+                                for (const ankh of ankhDrops)
+                                        ctx.drawImage(
+                                                ankhImage,
+                                                Math.floor(ankh.x),
+                                                Math.floor(ankh.y) - 2,
+                                        );
+                                for (const shot of pennyShots) {
+                                        fillRect(
+                                                shot.x,
+                                                shot.y,
+                                                4,
+                                                4,
+                                                "#c8702e",
+                                        );
+                                        fillRect(
+                                                shot.x - shot.vx * 2,
+                                                shot.y + 1,
+                                                4,
+                                                2,
+                                                "#f2c14e",
+                                        );
+                                }
+                        }
+
+                        // facing is 1 or -1; a negative horizontal scale mirrors the sprite.
+                        function drawSprite(image, x, y, facing) {
+                                ctx.save();
+                                ctx.translate(Math.floor(x) + 5, Math.floor(y));
+                                ctx.scale(facing, 1);
+                                ctx.drawImage(image, -7, -1);
+                                ctx.restore();
+                        }
+
+                        function drawBoss() {
+                                if (
+                                        boss.state === "dead" ||
+                                        boss.hurtTimer % 4 >= 2
+                                )
+                                        return;
+                                // While transforming she flickers between woman and bat.
+                                const isBat =
+                                        boss.state === "hover" ||
+                                        boss.state === "swoop" ||
+                                        (boss.state === "transforming" &&
+                                                boss.timer < 80 &&
+                                                boss.timer % 12 < 6);
+                                const image = isBat
+                                        ? BAT_IMAGES[
+                                                  Math.floor(frameCount / 10) %
+                                                          2
+                                          ]
+                                        : WOMAN_IMAGE;
+                                const width = image.width * 2,
+                                        height = image.height * 2;
+                                ctx.drawImage(
+                                        image,
+                                        Math.floor(
+                                                boss.x + boss.w / 2 - width / 2,
+                                        ),
+                                        Math.floor(
+                                                boss.y +
+                                                        boss.h / 2 -
+                                                        height / 2,
+                                        ),
+                                        width,
+                                        height,
+                                );
+                        }
+
+                        function drawCharacters() {
+                                drawBoss();
+                                for (const zombie of zombies) {
+                                        if (zombie.health <= 0) {
+                                                // A short-lived splat where the zombie fell
+                                                if (zombie.hurtTimer) {
+                                                        zombie.hurtTimer--;
+                                                        fillRect(
+                                                                zombie.x,
+                                                                zombie.y + 16,
+                                                                12,
+                                                                4,
+                                                                "#8fc26a",
+                                                        );
+                                                }
+                                        } else if (zombie.hurtTimer % 4 < 2)
+                                                // flicker when hurt
+                                                drawSprite(
+                                                        zombieFrames[
+                                                                zombie
+                                                                        .colorIndex
+                                                        ][
+                                                                Math.floor(
+                                                                        frameCount /
+                                                                                16,
+                                                                ) % 2
+                                                        ],
+                                                        zombie.x,
+                                                        zombie.y,
+                                                        zombie.facing,
+                                                );
+                                }
+                                if (player.invincibleTimer % 8 < 4) {
+                                        const isStepping =
+                                                !player.onGround ||
+                                                (player.vx &&
+                                                        Math.floor(
+                                                                frameCount / 8,
+                                                        ) % 2);
+                                        drawSprite(
+                                                heroFrames[isStepping ? 1 : 0],
+                                                player.x,
+                                                player.y,
+                                                player.facing,
+                                        );
+                                }
+                                if (player.whipTimer) {
+                                        // extension goes 0 -> 1 -> 0 over the swing, so the rope reaches out and snaps back.
+                                        const extension = Math.sin(
+                                                ((20 - player.whipTimer) / 20) *
+                                                        Math.PI,
+                                        );
+                                        const handX =
+                                                        player.x +
+                                                        5 +
+                                                        player.facing * 5,
+                                                handY = player.y + 11;
+                                        const tipX =
+                                                handX +
+                                                player.facing * 38 * extension;
+                                        ctx.strokeStyle = "#f4f0e6";
+                                        ctx.lineWidth = 1.5;
+                                        ctx.beginPath();
+                                        ctx.moveTo(handX, handY);
+                                        ctx.quadraticCurveTo(
+                                                (handX + tipX) / 2,
+                                                handY -
+                                                        18 * (1 - extension) -
+                                                        3,
+                                                tipX,
+                                                handY,
+                                        );
+                                        ctx.stroke();
+                                        fillRect(
+                                                tipX - 2,
+                                                handY - 2,
+                                                5,
+                                                4,
+                                                "#d8344a",
+                                        ); // jump rope handle
+                                }
+                        }
+
+                        function drawInterface() {
+                                for (let heart = 0; heart < 5; heart++)
+                                        fillRect(
+                                                6 + heart * 11,
+                                                6,
+                                                9,
+                                                8,
+                                                heart < player.health
+                                                        ? "#d8344a"
+                                                        : PALETTE.k,
+                                        );
+                                {
+                                        ctx.drawImage(ankhImage, 5, 17);
+                                        ctx.font =
+                                                "8px 'Press Start 2P', monospace";
+                                        ctx.textAlign = "left";
+                                        ctx.fillStyle = "#f4f0e6";
+                                        ctx.fillText(player.ankhs, 18, 26);
+                                        // Boss health bar
+                                        if (
+                                                boss.state === "hover" ||
+                                                boss.state === "swoop"
+                                        ) {
+                                                fillRect(
+                                                        95,
+                                                        7,
+                                                        130,
+                                                        7,
+                                                        PALETTE.k,
+                                                );
+                                                fillRect(
+                                                        96,
+                                                        8,
+                                                        boss.health * 8,
+                                                        5,
+                                                        "#d8344a",
+                                                );
+                                        }
+                                }
+                                if (messageTimer && gameState === "play") {
+                                        fillRect(0, 160, 320, 20, PALETTE.k);
+                                        drawText(message, 173, "#f4f0e6", 7);
+                                }
+                                if (gameState === "play") return;
+                                fillRect(0, 0, 320, 180, "rgba(26,16,38,.82)");
+                                if (gameState === "win") {
+                                        drawText(
+                                                "YOU MADE IT TO THE PORTAL",
+                                                70,
+                                                "#f2c14e",
+                                                10,
+                                        );
+                                        drawText("End of demo", 95);
+                                        drawText(
+                                                "Press Enter or Jump to replay",
+                                                130,
+                                        );
+                                } else {
+                                        drawText(
+                                                "HELL PERIOD",
+                                                62,
+                                                "#ff8a2c",
+                                                20,
+                                        );
+                                        drawText(
+                                                "The bell rang. Hell answered.",
+                                                90,
+                                        );
+                                        if (frameCount % 60 < 40)
+                                                drawText(
+                                                        "Press Enter or Jump",
+                                                        135,
+                                                        "#f2c14e",
+                                                );
+                                }
+                        }
+
+                        function drawFrame() {
+                                const cameraX = Math.floor(camera.x),
+                                        cameraY = Math.floor(camera.y);
+                                drawBackground(cameraX, cameraY);
+                                ctx.save();
+                                ctx.translate(-cameraX, -cameraY); // everything until restore() uses level coordinates
+                                drawTiles(cameraX);
+                                drawItems();
+                                drawCharacters();
+                                ctx.restore();
+                                drawInterface();
+                        }
+
+                        // ---------- Controls ----------
+                        const KEY_BINDINGS = {
+                                ArrowLeft: "left",
+                                KeyA: "left",
+                                ArrowRight: "right",
+                                KeyD: "right",
+                                Space: "jump",
+                                KeyZ: "jump",
+                                ArrowUp: "jump",
+                                KeyW: "jump",
+                                KeyJ: "whip",
+                                KeyX: "whip",
+                                KeyK: "snap",
+                                KeyC: "snap",
+                                Enter: "start",
+                        };
+                        // Touch buttons use short codes in their data-k attributes.
+                        const TOUCH_BINDINGS = {
+                                l: "left",
+                                r: "right",
+                                j: "jump",
+                                w: "whip",
+                                s: "snap",
+                        };
+
+                        function setKey(action, isDown) {
+                                if (isDown && !heldKeys[action])
+                                        justPressed[action] = true;
+                                heldKeys[action] = isDown;
+                        }
+                        addEventListener("keydown", (event) => {
+                                const action = KEY_BINDINGS[event.code];
+                                if (action) {
+                                        event.preventDefault();
+                                        setKey(action, true);
+                                }
+                        });
+                        addEventListener("keyup", (event) => {
+                                const action = KEY_BINDINGS[event.code];
+                                if (action) setKey(action, false);
+                        });
+                        addEventListener("blur", () => (heldKeys = {}));
+                        document.querySelectorAll("[data-k]").forEach(
+                                (button) => {
+                                        const action =
+                                                TOUCH_BINDINGS[
+                                                        button.dataset.k
+                                                ];
+                                        button.onpointerdown = (event) => {
+                                                event.preventDefault();
+                                                setKey(action, true);
+                                        };
+                                        button.onpointerup =
+                                                button.onpointercancel =
+                                                button.onpointerleave =
+                                                        () =>
+                                                                setKey(
+                                                                        action,
+                                                                        false,
+                                                                );
+                                },
+                        );
+                        canvas.onpointerdown = () => {
+                                window.focus();
+                                if (gameState !== "play")
+                                        justPressed.start = true;
+                        };
+
+                        // ---------- Main loop ----------
+                        // Updates run in fixed steps so the game plays at the same speed on any screen.
+                        const STEP_MS = 1000 / 60;
+                        let previousTime = performance.now(),
+                                unprocessedMs = 0;
+                        function gameLoop(currentTime) {
+                                unprocessedMs += Math.min(
+                                        100,
+                                        currentTime - previousTime || 0,
+                                );
+                                previousTime = currentTime;
+                                while (unprocessedMs >= STEP_MS) {
+                                        update();
+                                        unprocessedMs -= STEP_MS;
+                                }
+                                drawFrame();
+                                requestAnimationFrame(gameLoop);
+                        }
+                        resetGame();
+                        gameLoop(previousTime);
+                </script>
+         </body>
+</html>
