@@ -53,10 +53,11 @@ function makeSprite(rows) {
   return image;
 }
 
-// Two leg poses: standing and stepping.
+// Three leg poses: standing, full stride and knee raised, like Kith's.
 const LEG_POSES = [
   ['...bb..bb...','...bb..bb...','...bb..bb...','...ww..ww...','..www..www..','............'],
-  ['....bbbb....','...bbbbbb...','..bb....bb..','..bb....bb..','.www....www.','............']];
+  ['....bbbb....','...bbbbbb...','..bb....bb..','..bb....bb..','.www....www.','............'],
+  ['....bbbb....','....bbbbbb..','....bb..bb..','....bb.ww...','...www......','............']];
 // "S" is a placeholder that is swapped for each zombie's shirt color.
 const ZOMBIE_BODY = ['....dddd....','..dddddddd..','..dzzzzzzd..','..zzzzzzzz..','..zzzezzez..','..zzzzzzzz..','...zzkkkz...','..SSSSSS....','.SSSSSSSzzzz','.SSSSSSSzzzz','.SSSSSSS....','..SSSSSS....','...gggggg...','...gggggg...'];
 
@@ -102,15 +103,23 @@ const OUTFITS = {
   luckytee:  {name: 'Lucky tee',       bonus: {luck: 12},                info: 'LCK +12',       colors: {r:'2', R:'3', Q:'1', shirt: 'y'}},
   yellow:    {name: 'Yellow hoodie',   bonus: {defense: 3, luck: 3},     info: 'DEF +3 LCK +3', colors: {r:'y', R:'o', Q:'Y'}},
   redhoodie: {name: 'Red hoodie',      bonus: {strength: 3, defense: 3}, info: 'STR +3 DEF +3', colors: {r:'r', R:'R', Q:'Q'}},
-  winter:    {name: 'Winter coat',     bonus: {defense: 6, luck: 2},     info: 'DEF +6 LCK +2', colors: {r:'L', R:'b', Q:'w', shirt: 'w'}},
+  winter:    {name: 'Winter coat',     bonus: {defense: 6, luck: 2},     info: 'DEF +6 LCK +2', colors: {r:'2', R:'3', Q:'y', shirt: 'y'}},
   chainmail: {name: 'Chain mail',      bonus: {strength: 2, defense: 7}, info: 'STR +2 DEF +7', colors: {r:'W', R:'g', Q:'w', mail: true}},
   letterman: {name: 'Letter jacket',   bonus: {strength: 4, defense: 4, luck: 4}, info: 'STR +4 DEF +4 LCK +4',
     colors: {r:'R', R:'w', Q:'k', shirt: 'k', patch: true}, foundOnly: true},   // only in the basement storage room
+  band:    {name: 'Band uniform', bonus: {strength: 1, defense: 8}, info: 'DEF +8, slower swing',
+    colors: {r:'r', R:'R', Q:'Q', shirt: 'w'}, swingScale: 1.35, foundOnly: true},
+  labcoat: {name: 'Lab coat',     bonus: {defense: 2, luck: 3},     info: 'K weapons +50%',
+    colors: {r:'w', R:'W', Q:'w', shirt: 't'}, secondaryScale: 1.5, foundOnly: true},
+  panther: {name: 'Panther suit', bonus: {strength: 2, defense: 3}, info: 'Panthers ignore you',
+    colors: {r:'o', R:'a', Q:'y', shirt: 'Y'}, ignoredByPanthers: true, foundOnly: true},
+  flannel: {name: 'Big flannel', bonus: {defense: 3, luck: 4}, info: 'Oversized. DEF +3 LCK +4',
+    colors: {r:'p', R:'M', Q:'p', shirt: 'k'}, foundOnly: true},   // only in the attic storage room
   trench:  {name: 'Trench coat',     bonus: {defense: 4, luck: 3},     info: 'DEF +4 LCK +3', colors: {r:'h', R:'c', Q:'H'}, shopOnly: true},
   vest:    {name: 'Battle vest',     bonus: {strength: 5, defense: 2}, info: 'STR +5 DEF +2', colors: {r:'b', R:'B', Q:'L'}, shopOnly: true}
 };
 // What the merchant charges, in dollars.
-const PRICES = {sword: 8, sticks: 10, bat: 15, guitar: 35, mic: 25, chain: 20,
+const PRICES = {bullwhip: 10, sword: 8, sticks: 10, bat: 15, guitar: 35, mic: 25, chain: 20,
   hoodie: 10, smock: 12, tee: 12, apron: 20, leather: 25, trench: 30, vest: 40,
   jersey: 28, luckytee: 22, yellow: 16, redhoodie: 16, nailbat: 30, fantasy: 45, cord: 22,
   winter: 32, chainmail: 48, potion: 10, hallpass: 15};
@@ -125,14 +134,64 @@ const addPatch = (rows, outfit, top, left) => !outfit.colors.patch ? rows
 const whitenSleeves = (rows, outfit) => !outfit.colors.patch ? rows
   : rows.map((row, y) => y < 11 || y > 16 ? row
     : [...row].map((letter, x) => (x < 4 || x > 11) && letter === outfit.colors.r ? 'w' : letter).join(''));
+// Costumes change more than colors. Each entry redraws some rows of the head or body art.
+const paint = (row, column, letters) => row.padEnd(16, '.').slice(0, column) + letters + row.padEnd(16, '.').slice(column + letters.length);
+const darkShoes = rows => rows.map((row, y) => y < 11 ? row : row.replace(/[^.]/g, 'k'));
+// The winter coat's top half is yellow, the rest green.
+const yellowYoke = (rows, first, last) => rows.map((row, y) => y < first || y > last ? row : row.replace(/2/g, 'y').replace(/3/g, 'o'));
+// Purple and black plaid on whatever is already the shirt's color.
+const plaid = rows => rows.map((row, y) => [...row].map((letter, x) =>
+  'pM'.includes(letter) ? ['p', 'M', 'k'][(x % 3 === 0 ? 1 : 0) + (y % 3 === 1 ? 1 : 0)] : letter).join(''));
+const COSTUMES = {
+  winter: {head: rows => rows, body: rows => darkShoes(yellowYoke(rows, 0, 2))},
+  // Oversized: it hangs well down over his jeans.
+  flannel: {
+    head: rows => rows,
+    body: rows => plaid(rows.map((row, y) => y === 7 || y === 8 ? paint(row, 4, 'MpppM') : row))
+  },
+  // A tall shako with a plume and gold badge, and gold braid across the chest.
+  band: {
+    head: rows => ['.......rr.......', '......nrrn......', '.....nnnnnnn....', '.....nnnynnn....', '....yyyyyyyyy...'].slice(0, 5).concat(rows.slice(5)),
+    body: rows => darkShoes(rows.map((row, y) => y === 1 || y === 3 || y === 5 ? row.replace(/(?<=^.{6,9})[^.s]{3}/, 'yyy') : row))
+  },
+  // Safety goggles pushed up on his forehead, and coat tails down to the knees.
+  labcoat: {
+    head: rows => rows.map((row, y) => y === 4 ? paint(row, 6, 'kLLkkLLk') : row),
+    body: rows => darkShoes(rows.map((row, y) => y < 7 || y > 9 ? row : paint(row, 4, 'Wwww' + (y === 9 ? 'W' : 'w'))))
+  },
+  // A panther hood with ears, orange striped fur all over, a cream belly and a tail.
+  panther: {
+    head: rows => rows.map((row, y) => {
+      const fur = row.replace(/n/g, 'o').replace(/N/g, 'y').replace(/h/g, 'o').replace(/H/g, 'y');
+      return y === 0 ? '....oo...oo.....' : y === 1 ? '...oaoooooaoo...' : fur;
+    }),
+    body: rows => {
+      const suit = rows.map((row, y) => row.padEnd(16, '.').replace(/[^.s]/g, letter => 'yY'.includes(letter) ? letter : letter === 'k' ? 'k' : 'o'));
+      return suit.map((row, y) => {
+        if (y >= 2 && y <= 6) row = paint(row, 9, 'YY');                        // belly
+        if (y === 2 || y === 5 || y === 9) row = row.replace('oo', 'kk');        // stripes
+        const tail = {3: 'oo', 4: '.k', 5: '.oo', 6: '..oo', 7: '...oo'}[y];
+        return tail ? [...row].map((letter, x) => letter === '.' && tail[x] && tail[x] !== '.' ? tail[x] : letter).join('') : row;
+      });
+    }
+  }
+};
 // One set of animation frames for each outfit.
 const outfitFrames = Object.fromEntries(Object.entries(OUTFITS).map(([id, outfit]) => [id, HERO_LEGS.map((legs, pose) => {
-  const head = leanHead(KITH_HEAD.map(row => recolor(row, KITH_SKIN_HAIR)), pose);
+  const costume = COSTUMES[id], plainHead = KITH_HEAD.map(row => recolor(row, KITH_SKIN_HAIR));
+  const head = leanHead(costume ? costume.head(plainHead) : plainHead, pose);
   const body = HERO_TORSOS[pose].concat(legs)
     .map(row => recolor(recolor(recolor(row, KITH_CLOTHES), {c: outfit.colors.r || 'c', C: outfit.colors.R || 'C', M: outfit.colors.Q || 'M', p: outfit.colors.shirt || 'p'}), KITH_SKIN_HAIR));
-  return makeSprite(head.concat(addPatch(addMail(body, outfit), outfit, 1, 6)));
+  const dressed = addPatch(addMail(body, outfit), outfit, 1, 6);
+  return makeSprite(head.concat(costume ? costume.body(dressed) : dressed));
 })]));
 
+// The front and back views are symmetrical, so they get their own simpler costume changes.
+const costumeView = (rows, id) => id === 'winter' ? yellowYoke(rows, 11, 13)
+  : id === 'flannel' ? plaid(rows.map((row, y) => y === 17 ? row.replace(/[bBM]/g, 'p') : row)).map((row, y) => y < 11 || y > 17 ? rows[y] : row)
+  : id === 'band' ? ['.......rr.......', '......nrrn......', '....nnnnnnnn....', '....nnnyynnn....', '...yyyyyyyyyy...'].concat(rows.slice(5))
+  : id === 'panther' ? ['...oo......oo...', '...oaooooooao...'].concat(rows.slice(2).map(row => row.replace(/[nbB]/g, 'o').replace(/N/g, 'y').replace(/M(?=.*)/g, 'o')))
+  : rows;
 // Kith seen from the front, arms spread, for floating while the speaker plays.
 const FRONT_ROWS = [
   '.....nnnnnn.....', '...nnNNNNnnnn...', '..nnNNnnnnNNnn..', '..nnnnnnnnnnnn..', '..nnssssssssnn..', '..nnskksskksnn..',
@@ -140,13 +199,25 @@ const FRONT_ROWS = [
   'ss.ccCcwwcCcc.ss', 'sccccCcwwcCccccs', '..cccCcwwcCccc..', '....cCcwwcCc....', '....cCcccccc....', '....MMMMMMMM....',
   '....bbbbbbbb....', '....bbb..bbb....', '....bBb..bBb....', '....bb....bb....', '....bb....bb....', '...MMM....MMM...', '..MMMM....MMMM..'];
 const frontImages = Object.fromEntries(Object.entries(OUTFITS).map(([id, outfit]) =>
-  [id, makeSprite(whitenSleeves(addPatch(addMail(FRONT_ROWS.map(row => recolor(row, {w: outfit.colors.shirt || 'p', c: outfit.colors.r || 'c', C: outfit.colors.R || 'C', M: outfit.colors.Q || 'M'})), outfit), outfit, 12, 10), outfit))]));
+  [id, makeSprite(costumeView(whitenSleeves(addPatch(addMail(FRONT_ROWS.map(row => recolor(row, {w: outfit.colors.shirt || 'p', c: outfit.colors.r || 'c', C: outfit.colors.R || 'C', M: outfit.colors.Q || 'M'})), outfit), outfit, 12, 10), outfit), id))]));
+
+// The back of Kith's head: all hair, with blue streaks.
+const BACK_HEAD = [
+  '.....nnnnnn.....', '...nnNNNNnnnn...', '..nnNNnnnnNNnn..', '..nnNnnnnnnNnn..', '..nnNnnnnnnNnn..', '..nnNnnnnnnnnn..',
+  '..nnnnnnnnnNnn..', '..nnnnnnnnnNnn..', '..nnnnnnnnnnnn..', '..n.nnnnnnnn.n..', '......ssss......'];
+// Below the head: the front view with its outstretched arms taken off (they are drawn moving) and a plain back.
+const BACK_BODY = FRONT_ROWS.slice(BACK_HEAD.length).map((row, index) =>
+  index > 5 ? row : ('...' + row.slice(3, 13).replace(/w/g, 'c').replace(/[s.]/g, (letter, x) => x === 0 || x === 9 ? '.' : 'c') + '...'));
+const backImages = Object.fromEntries(Object.entries(OUTFITS).map(([id, outfit]) => [id,
+  makeSprite(costumeView(BACK_HEAD.concat(addMail(BACK_BODY.map(row => recolor(row, {c: outfit.colors.r || 'c', C: outfit.colors.R || 'C', M: outfit.colors.Q || 'M'})), outfit)), id))]));
 
 // ---------- Experience and stats ----------
 // Stats at level 1, and how much each one grows per level.
 const BASE_STATS = {maxHealth: 50, strength: 1, defense: 1, luck: 1};
-const STAT_GROWTH = {maxHealth: 10, strength: 2, defense: 1, luck: 1};
-const HIT_DAMAGE = 10;   // damage from a zombie or boss before defense
+const STAT_GROWTH = {maxHealth: 10, strength: 2, defense: 0.5, luck: 1};   // Defense gains a point every other level
+const HIT_DAMAGE = 10;   // what a penny does to an enemy, before Strength
+// Damage each kind of enemy does to Kith, before Defense.
+const ZOMBIE_DAMAGE = 16, PANTHER_DAMAGE = 20, PROJECTILE_DAMAGE = 18, FLEA_DAMAGE = 18, BOSS_DAMAGE = 24;
 let progress;            // level, experience and clothes: kept when Kith is knocked out
 
 const experienceNeeded = () => progress.level * 60;
@@ -155,14 +226,22 @@ const experienceNeeded = () => progress.level * 60;
 function getStats() {
   const stats = {};
   for (const key in BASE_STATS)
-    stats[key] = BASE_STATS[key] + STAT_GROWTH[key] * (progress.level - 1) + (OUTFITS[progress.outfit].bonus[key] || 0);
+    stats[key] = BASE_STATS[key] + Math.floor(STAT_GROWTH[key] * (progress.level - 1)) + (OUTFITS[progress.outfit].bonus[key] || 0);
   return stats;
 }
 
 // What Strength, Luck and Defense actually do.
 const criticalChance = () => getStats().luck * 0.02;              // double damage
 const dropChance = () => 0.01 + getStats().luck * 0.001;
-const damageTaken = () => Math.max(1, HIT_DAMAGE - getStats().defense);
+const damageTaken = (baseDamage = ZOMBIE_DAMAGE) => Math.max(1, baseDamage - getStats().defense);
+
+// The equipped weapon as it handles in the current outfit (the band uniform slows every swing).
+function currentWeapon() {
+  const weapon = WEAPONS[equippedWeapon];
+  return {...weapon, swingFrames: Math.round(weapon.swingFrames * (OUTFITS[progress.outfit].swingScale || 1))};
+}
+// Damage of a secondary weapon, raised by the lab coat.
+const secondaryDamage = baseDamage => Math.round(baseDamage * (OUTFITS[progress.outfit].secondaryScale || 1));
 
 // Numbers that float up from whoever was hit.
 let damageNumbers = [];
@@ -203,14 +282,17 @@ function giveOutfit(id) {
 }
 
 // Arms are in columns 8 and up of rows 8 and 9.
+// Only the full stride (pose 1) leans the head and swings the arms down.
 function zombieStride(rows, pose) {
-  if (!pose) return rows;
+  if (pose !== 1) return rows;
   const moved = rows.map((row, index) => index < 7 ? ('.' + row).slice(0, 12) : row);
   for (const index of [10, 9]) moved[index] = rows[index].slice(0, 8) + rows[index - 1].slice(8);
   moved[8] = rows[8].slice(0, 8) + '....';
   return moved;
 }
 const WALK_CYCLE = [1, 0, 2, 0];   // order the frames play in while running
+// The pose to show right now, holding each one for the given number of frames.
+const walkPose = framesPerPose => WALK_CYCLE[Math.floor(frameCount / framesPerPose) % WALK_CYCLE.length];
 const zombieFrames = ['p','t','y'].map(shirtColor => LEG_POSES.map((legs, pose) => {
   const zombieLegs = legs.map(row => row.replace(/b/g, 'g').replace(/w/g, 'd'));
   return makeSprite(zombieStride(ZOMBIE_BODY, pose).concat(zombieLegs).map(row => row.replace(/S/g, shirtColor)));
@@ -232,7 +314,7 @@ const CHEER_BODY = ['....hhhh....', '.hhhhhhhhh..', 'hhhhzzzzzh..', 'hh.zzzzzzz.
   '..rrrrrr....', '.rwwwwwrzzzz', '.rrrrrrrzzzz', '..zzzzzz....', '..rrrrrr....', '.rrrrrrrr...', 'rwrwrwrwrw..'];
 const cheerFrames = LEG_POSES.map((legs, pose) => {
   const rows = zombieStride(CHEER_BODY, pose).concat(legs.map(row => row.replace(/b/g, 'z')));
-  const hand = pose ? 10 : 9;   // the row her hands are on in this pose
+  const hand = pose === 1 ? 10 : 9;   // the row her hands are on in this pose
   // A round, two-tone pom-pom over the hands.
   return makeSprite(rows.map((row, y) => [...row.padEnd(15, '.')].map((letter, x) =>
     Math.abs(x - 12) + Math.abs(y - hand) <= 2 ? (x + y) % 2 ? 'y' : 'w' : letter).join('')));
@@ -248,13 +330,29 @@ const JANITOR_BODY = ['....BBBB....', '...BBBBBB...', '..dBBBBBBBB.', '..zzzzzzz
   '..bbbbbb....', '.bbbbwwbbbzz', '.bbbbbbbbbzz', '.bbbbbbb....', '..kkkkkk....', '..bbbbbb....', '..bbbbbb....'];
 const janitorFrames = LEG_POSES.map((legs, pose) => {
   const rows = zombieStride(JANITOR_BODY, pose).concat(legs.map(row => row.replace(/w/g, 'k')));
-  // The mop is painted only where nothing else is, so the hands and legs stay in front of it.
-  return makeSprite(rows.map((row, y) => [...row.padEnd(15, '.')].map((letter, x) => {
-    if (letter !== '.') return letter;
-    if (y >= 17 && x >= 10) return (x + y) % 3 ? 'w' : 'W';   // mop head
-    return x === 12 && y >= 2 ? 'a' : '.';                    // handle
-  }).join('')));
+  return makeSprite(rows);
 });
+
+// The janitor's mop is drawn apart from him so it can sweep. While he walks, its head slides out and back.
+function drawMop(janitor) {
+  const isMoving = Math.abs(janitor.vx) > 0.1;
+  // homeX staggers them, so two janitors don't mop in step.
+  const stroke = isMoving ? Math.sin(frameCount / 11 + janitor.homeX) : 0;
+  const centre = janitor.x + 8, floorY = janitor.y + janitor.h, facing = janitor.facing;
+  const handX = centre + facing * (7 + stroke * 3), handY = janitor.y + 31;
+  const headX = centre + facing * (22 + stroke * 13), headY = floorY - 5;
+  const line = (color, width) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(handX - (headX - handX) * 0.45, handY - (headY - handY) * 0.45); ctx.lineTo(headX, headY); ctx.stroke();
+  };
+  line(PALETTE.k, 4); line(PALETTE.a, 2);
+  fillRect(headX - 7, headY - 1, 14, 7, PALETTE.k);
+  for (let strand = 0; strand < 6; strand++) fillRect(headX - 6 + strand * 2, headY, 2, 5, strand % 2 ? '#aaa6c2' : '#f4f0e6');
+  fillRect(handX - 2, handY - 2, 5, 5, PALETTE.z);   // front hand on the handle
+  if (isMoving)   // wet streaks left behind the stroke
+    for (let streak = 1; streak <= 3; streak++)
+      fillRect(headX - Math.cos(frameCount / 11 + janitor.homeX) * facing * streak * 5 - 2, floorY - 1, 4, 1, 'rgba(160,220,255,' + (0.8 - streak * 0.2) + ')');
+}
 
 // Height in pixels of each kind of zombie. Staff (faculty and janitors) are the tall, tough ones.
 const ZOMBIE_HEIGHTS = {student: 40, cheerleader: 40, jock: 46, faculty: 60, janitor: 60};
@@ -281,19 +379,24 @@ const BAT_IMAGES = [
 
 // ---------- Weapons ----------
 const ROPE_WINDUP = 0.4;   // share of the rope's swing spent flinging it back
-// damage: health removed per hit. swingFrames: how long one attack takes (60 = one second). reach: in pixels.
+// How long one attack takes in each speed class (60 frames = one second).
+const SPEEDS = {veryFast: {name: 'very fast', frames: 10}, fast: {name: 'fast', frames: 15},
+  medium: {name: 'medium', frames: 19}, slow: {name: 'slow', frames: 32}};
+// damage: health removed per hit. speed: a key of SPEEDS. reach: in pixels.
 const WEAPONS = {
-  rope:  {name: 'Jump rope',  damage: 10, swingFrames: 15, reach: 72, color: '#f4f0e6', isWhip: true},
-  sword: {name: 'Foam sword', damage: 5, swingFrames: 12, reach: 52, color: '#4fd0e0'},
-  bat:   {name: 'Bat',        damage: 20, swingFrames: 32, reach: 48, color: '#c98a4b'},
-  sticks: {name: 'Drumsticks',      damage: 7,  swingFrames: 9,  reach: 40, color: '#f2c178'},
-  guitar: {name: 'Electric guitar', damage: 28, swingFrames: 40, reach: 60, color: '#d8344a'},
-  nailbat: {name: 'Nail bat',       damage: 24, swingFrames: 30, reach: 48, color: '#c98a4b'},
-  fantasy: {name: 'Fantasy sword',  damage: 22, swingFrames: 18, reach: 62, color: '#cfeef5'},
-  cord:    {name: 'Extension cord', damage: 14, swingFrames: 18, reach: 80, color: '#ff8a2c', isWhip: true},
-  mic:    {name: 'Mic stand',       damage: 16, swingFrames: 24, reach: 72, color: '#c9c4d8', shopOnly: true},
-  chain:  {name: 'Bike chain',      damage: 12, swingFrames: 15, reach: 60, color: '#8a90a8', shopOnly: true}
+  rope:  {name: 'Jump rope',  damage: 10, speed: 'fast', reach: 86, color: '#f4f0e6', isWhip: true},
+  sword: {name: 'Foam sword', damage: 5, speed: 'veryFast', reach: 52, color: '#4fd0e0'},
+  bat:   {name: 'Bat',        damage: 20, speed: 'medium', reach: 48, color: '#c98a4b'},
+  sticks: {name: 'Drumsticks',      damage: 7,  speed: 'veryFast',  reach: 40, color: '#f2c178'},
+  guitar: {name: 'Electric guitar', damage: 28, speed: 'slow', reach: 60, color: '#d8344a'},
+  nailbat: {name: 'Nail bat',       damage: 24, speed: 'medium', reach: 48, color: '#c98a4b'},
+  fantasy: {name: 'Fantasy sword',  damage: 22, speed: 'fast', reach: 62, color: '#cfeef5'},
+  cord:    {name: 'Extension cord', damage: 14, speed: 'fast', reach: 96, color: '#ff8a2c', isWhip: true},
+  bullwhip: {name: 'Toy bull whip', damage: 11, speed: 'fast', reach: 90, color: '#17131f', isWhip: true},
+  mic:    {name: 'Mic stand',       damage: 16, speed: 'medium', reach: 72, color: '#c9c4d8', shopOnly: true},
+  chain:  {name: 'Bike chain',      damage: 12, speed: 'fast', reach: 60, color: '#8a90a8', shopOnly: true}
 };
+for (const weapon of Object.values(WEAPONS)) weapon.swingFrames = SPEEDS[weapon.speed].frames;
 let ownedWeapons, equippedWeapon, itemDrops, killsSinceDrop;
 
 // ---------- Game state ----------
@@ -310,18 +413,23 @@ const CONSUMABLES = {
   potion:   {name: 'Health potion', info: 'Restores half your health'},
   hallpass: {name: 'Hall Pass',     info: 'One use: back to the shop'}
 };
-const MAX_CARRIED = 9, POTION_DROP_CHANCE = 0.04, SHOP_AREA = 12;
+const MAX_CARRIED = 9,   // hall passes only: potions have no limit
+      POTION_DROP_CHANCE = 0.04, SHOP_AREA = 12;
 const itemCount = id => (progress.items && progress.items[id]) || 0;
 const changeItemCount = (id, amount) => { progress.items = {...progress.items, [id]: itemCount(id) + amount}; };
 const LIGHTS_PER_ITEM = 20;    // every 20th light Kith breaks holds a secondary weapon
 // cost is in ankhs per use.
 const SECONDARIES = {
   pennies: {name: 'Pennies', cost: 1,  found: 'Lucky pennies! K to snap, 1 ankh.'},
+  molotov: {name: 'Blessed molotov', cost: 4, found: 'Blessed molotov! K to lob, 4 ankh.'},
   rulers:  {name: 'Ruler cross', cost: 3, found: 'Ruler cross! K to throw, 3 ankh.'},
   speaker: {name: 'Speaker', cost: 15, found: 'Bluetooth speaker! K to play, 15 ankh.'}
 };
+const RULER_SIZE = 1.8;   // how big the thrown ruler cross is drawn
 const BOOMERANG_SPEED = 7, BOOMERANG_DRAG = 0.11, BOOMERANG_DAMAGE = 16;
 let boomerang = null;          // the ruler cross while it is in the air
+const MOLOTOV_DAMAGE = 9, FIRE_FRAMES = 110, FIRE_TICK = 30;   // holy fire burns each enemy once per tick
+let molotovs = [], fires = [];   // bottles in the air, and the patches of fire they leave
 const RIFF_DAMAGE = 50;        // dealt to every enemy in the room: more than any ordinary enemy's health
 const RIFF_FRAMES = 240;       // how long the speaker's song lasts
 // Kith holds one secondary at a time. null before he finds one.
@@ -342,6 +450,8 @@ function fillTiles(firstColumn, firstRow, lastColumn, lastRow, tileType) {
 // ---------- Areas ----------
 // Area 0 is the woods outside, where the game starts.
 // Area 1 is the main hall, gym and cafeteria. Area 2 is the art wing above it.
+const GLIDE_SPEED = 1.1;
+let cape = null;   // the drama cape, while it lies waiting
 let currentArea, savedAreas, defeatedBosses, paintBlobs, shoes, hasDoubleJump, fleas = [], socks;
 
 // Doors that lead to another area. column: where the door stands. floor: the row it stands on.
@@ -556,7 +666,12 @@ const AREAS = {
   27: {width: 50, style: 'auditorium', colors: ['#3a1a26', '#3a1a26'], platforms: [[4,17,18],[31,37,18],[36,42,15],[41,48,12]],
       zombies: [[18,21],[22,21],[26,21],[30,21],[36,21]], lamps: [[5,21],[20,21],[31,21],[44,21]],
       doors: [{column: 1, floor: 21, to: 34, ...atColumn(43, 21), label: 'LOCKERS'},
+              {column: 21, floor: 21, to: 50, ...atColumn(4, 21), label: 'DRESSING'},
               {column: 48, floor: 21, to: 33, ...atColumn(4, 21), label: 'LOCKERS'}]},
+  // The drama club's dressing room, below the auditorium. The cape waits at the far end.
+  50: {width: 48, style: 'dressing', colors: ['#4a2a44', '#4a2a44'], platforms: [[17,21,18],[30,34,18]],
+      zombies: [[14,21],[22,21],[28,21],[35,21]], lamps: [[7,21],[19,21],[32,21],[41,21]],
+      doors: [{column: 1, floor: 21, to: 27, ...atColumn(24, 21), label: 'AUDITORIUM'}]},
   // The hall beyond the auditorium. Its ceiling gap leads up to the principal.
   34: {width: 50, ceiling: true, gap: [8, 15], stairsUp: 35, colors: ['#402a2a', '#4a5a8a'],
       platforms: zigzag(8, 12, 18, 12),
@@ -679,17 +794,16 @@ function loadArea(number) {
       facing: index % 2 ? 1 : -1,
       homeX: column * TILE_SIZE, colorIndex: index % 3, hurtTimer: 0, lastWhipId: 0};
   });
-  for (const [column, row] of area.panthers || [])
-    zombies.push({x: column * TILE_SIZE, y: row * TILE_SIZE - 24, w: 40, h: 24, vx: 0, vy: 0, isPanther: true, health: PANTHER_HEALTH,
-      facing: -1, homeX: column * TILE_SIZE, hurtTimer: 0, lastWhipId: 0, crouchTimer: 0, restTimer: 40});
+  pantherQueue = (area.panthers || []).map(([column], index) => ({triggerX: column * TILE_SIZE - PANTHER_TRIGGER, delay: 40 + index * 40}));
   moveEnemiesFromDoors(area);
+  if (isMeetingPending(number)) { zombies = []; pantherQueue = []; }   // Ken is waiting: nothing else is here
   itemDrops = savedAreas[number].itemDrops.filter(drop => !SECONDARIES[drop.id]);   // dropped secondaries don't stay
   lamps = area.lamps.map(([column, row]) => ({x: column * TILE_SIZE + 4, y: row * TILE_SIZE - (number === 0 || area.isStairwell ? 70 : row === 21 ? 90 : 60), w: 10, h: 16, isBroken: false}));
   if (number === 49 && !progress.ownedOutfits.includes('letterman') && !itemDrops.some(drop => drop.id === 'letterman'))
     itemDrops.push({id: 'letterman', x: 20 * TILE_SIZE, y: 316, w: 10, h: 12, vx: 0, vy: 0});
   hasGreeted = false;
   resetWalkers();
-  pennyShots = []; boomerang = null; ankhDrops = []; damageNumbers = []; shards = []; leavingTeacher = null;
+  pennyShots = []; boomerang = null; molotovs = []; fires = []; ankhDrops = []; damageNumbers = []; shards = []; leavingTeacher = null;
   doorOpenAmount = 0; isDoorOpening = false;
   dragScene = null;
   exitDoors = (area.doors || []).map(door => ({...door, open: 0}));
@@ -697,7 +811,24 @@ function loadArea(number) {
   // The same goes for Big Money's socks.
   socks = number === 13 && defeatedBosses.has(13) && !progress.hasSocks ? {x: 10 * TILE_SIZE, y: 316, w: 12, h: 10, vx: 0, vy: 0} : null;
   shoes = number === 2 && defeatedBosses.has(2) && !hasDoubleJump ? {x: 86 * TILE_SIZE, y: 316, w: 12, h: 8, vx: 0, vy: 0} : null;
+  cape = number === DRESSING_ROOM && !progress.hasCape ? {x: 43 * TILE_SIZE, y: 316, w: 14, h: 12, vx: 0, vy: 0} : null;
+  placeFoundOutfits();
   resetBoss();
+}
+
+// Clothes that wait in a particular room. Kith picks them up like any other drop.
+const DRESSING_ROOM = 50;
+const FOUND_OUTFITS = {
+  band:    {area: 13, column: 20, isReady: () => defeatedBosses.has(13)},   // music room, once Big Money is beaten
+  labcoat: {area: 23, column: 31},                                          // chemistry room
+  panther: {area: 19, column: 30, isReady: () => progress.metKen},          // locker room, after meeting Ken
+  flannel: {area: 46, column: 44}                                           // the attic storage room, top left of the map
+};
+function placeFoundOutfits() {
+  for (const [id, spot] of Object.entries(FOUND_OUTFITS))
+    if (spot.area === currentArea && (!spot.isReady || spot.isReady())
+        && !progress.ownedOutfits.includes(id) && !itemDrops.some(drop => drop.id === id))
+      itemDrops.push({id, x: spot.column * TILE_SIZE, y: 316, w: 10, h: 12, vx: 0, vy: 0});
 }
 
 // Travels between areas, keeping health and ammo.
@@ -711,11 +842,13 @@ function changeArea(number, x, y) {
 }
 
 // Puts the current area's boss back at full health and reopens the arena.
+const STITCH_HEALTH = 360, STITCH_DAMAGE = 30;   // far tougher than the other bosses
 function resetBoss() {
   const isDefeated = !ARENAS[currentArea] || defeatedBosses.has(currentArea);   // only arenas have bosses
   boss = {direction: -1, kind: currentArea === 20 ? 'stitch' : currentArea === 1 ? 'crowe' : currentArea === 13 ? 'money' : 'artist', x: (ARENAS[currentArea]?.bossColumn || 0) * TILE_SIZE, y: 21 * TILE_SIZE - 80, w: 48, h: 80, vx: 0, vy: 0,
     state: isDefeated ? 'dead' : 'waiting', timer: 0, health: isDefeated ? 0 : 160, hurtTimer: 0, lastWhipId: 0};
-  if (boss.kind === 'stitch') Object.assign(boss, {w: 60, h: 72, y: 21 * TILE_SIZE - 72});
+  if (boss.kind === 'stitch') Object.assign(boss, {w: 60, h: 72, y: 21 * TILE_SIZE - 72, health: isDefeated ? 0 : STITCH_HEALTH});
+  boss.maxHealth = boss.kind === 'stitch' ? STITCH_HEALTH : 160;
   paintBlobs = [];
   fleas = [];   // Lil' Bill and Small Change only appear once the fight starts
   if (ARENAS[currentArea]) setArenaBars(EMPTY);
@@ -785,6 +918,16 @@ const TRACKS = {
       'K H K H S H K H K K K H S H S S K H K H S H K H K K K H S H S S',   // solo
       'K . H . S . H . K K H . S . H . K . K . S . K . S S . S S S S S',   // turnaround
     ].join(' ')},
+  // A short, calm tune while Kith washes up at a save sink.
+  save: {bpm: 88, noteLength: {guitar: 1, lead: 5},
+    guitar: '.',
+    lead:   'C5 . E5 . G5 . B5 . A5 . . . F5 . . . G5 . . . C6 . . . . . . . . . . . . . . . . . . .',
+    drums:  '.'},
+  // A slow, sad phrase over the death screen.
+  death: {bpm: 60, noteLength: {guitar: 1, lead: 6},
+    guitar: '.',
+    lead:   'A4 . . . C5 . . . E5 . . . D#5 . . . . . . . C5 . . . A4 . . . B4 . . . . . . . F4 . . . A4 . . . E4 . . . . . . . . . . .',
+    drums:  '.'},
   // The song the bluetooth speaker plays.
   speaker: {bpm: 184, noteLength: {guitar: 1.6, lead: 1.5},
     guitar: 'E2 E2 E2 . E2 E2 G2 . A2 . E2 E2 A#2 . A2 . E2 E2 E2 . E2 E2 G2 . C3 . B2 . A2 . B2 . E2 E2 E2 . E2 E2 G2 . A2 . E2 E2 A#2 . A2 . C3 . . . D3 . . . E3 . . . . . . .',
@@ -892,6 +1035,8 @@ function playDrum(kind, startTime) {
 
 function wantedTrack() {
   if (['title', 'choose', 'win'].includes(gameState)) return 'title';
+  if (gameState === 'saving') return 'save';
+  if (gameState === 'dead') return 'death';
   if (player.riffTimer) return 'speaker';
   return ['transforming', 'hover', 'swoop'].includes(boss.state) ? 'boss' : 'play';
 }
@@ -1004,8 +1149,11 @@ function breakLamp(lamp) {
   // otherwise it is sometimes $1 to $5, and usually an ankh.
   progress.lightsBroken = (progress.lightsBroken || 0) + 1;
   const ids = Object.keys(SECONDARIES), turn = (progress.lightsBroken / LIGHTS_PER_ITEM - 1) % ids.length;
-  const prize = progress.lightsBroken % LIGHTS_PER_ITEM === 0
+  let prize = progress.lightsBroken % LIGHTS_PER_ITEM === 0
     && ids.slice(turn).concat(ids.slice(0, turn)).find(id => !isSecondaryTaken(id));
+  // Empty-handed, and none already waiting in the room: this light holds the pennies.
+  const isOneWaiting = ankhDrops.some(drop => drop.item) || itemDrops.some(drop => SECONDARIES[drop.id]);
+  if (!currentSecondary() && !isOneWaiting) prize = 'pennies';
   if (prize) ankhDrops.push({x: lamp.x - 1, y: lamp.y, w: 12, h: 14, vx: 0, vy: -2, item: prize});
   else if (Math.random() < CASH_CHANCE)
     ankhDrops.push({x: lamp.x - 2, y: lamp.y, w: 14, h: 9, vx: 0, vy: -2, cash: 1 + Math.floor(Math.random() * 5)});
@@ -1052,13 +1200,15 @@ function drawShards() {
 function playDeathSound(isPanther) {
   if (!audioContext) return;
   const now = audioContext.currentTime, length = isPanther ? 0.6 : 0.8;
-  const pitch = isPanther ? 44 : 56 + Math.random() * 10;
+  // Each groan picks its own tone, from the old pitch downward, and sags to a random depth.
+  const pitch = (isPanther ? 44 : 62) * (0.68 + Math.random() * 0.32);
+  const sag = 0.55 + Math.random() * 0.3, mouth = 0.8 + Math.random() * 0.35;
   const voice = audioContext.createOscillator(), volume = audioContext.createGain();
   voice.type = 'sawtooth';
   // The pitch swells a little, then sags, the way a moan does.
   voice.frequency.setValueAtTime(pitch, now);
   voice.frequency.linearRampToValueAtTime(pitch * 1.12, now + length * 0.3);
-  voice.frequency.linearRampToValueAtTime(pitch * 0.78, now + length);
+  voice.frequency.linearRampToValueAtTime(pitch * sag, now + length);
   volume.gain.setValueAtTime(0.001, now);
   volume.gain.linearRampToValueAtTime(1, now + 0.14);
   volume.gain.setValueAtTime(1, now + length * 0.6);
@@ -1076,14 +1226,59 @@ function playDeathSound(isPanther) {
     const resonance = audioContext.createBiquadFilter(), level = audioContext.createGain();
     resonance.type = 'bandpass';
     resonance.Q.value = 6;
-    resonance.frequency.setValueAtTime(frequency, now);
-    resonance.frequency.linearRampToValueAtTime(frequency * 0.75, now + length);   // the mouth slowly closes
+    resonance.frequency.setValueAtTime(frequency * mouth, now);
+    resonance.frequency.linearRampToValueAtTime(frequency * mouth * 0.75, now + length);   // the mouth slowly closes
     level.gain.value = loudness;
     for (const source of sources) source.connect(resonance);
     resonance.connect(level).connect(volume);
   }
   for (const source of sources) { source.start(now); source.stop(now + length); }
 }
+// A burst of filtered noise whose pitch slides from one frequency to another: swings and splashes.
+function playNoise(seconds, loudness, fromFrequency, toFrequency) {
+  if (!audioContext || !noiseBuffer) return;
+  const now = audioContext.currentTime;
+  const source = audioContext.createBufferSource(), filter = audioContext.createBiquadFilter(), volume = audioContext.createGain();
+  source.buffer = noiseBuffer;
+  filter.type = 'bandpass'; filter.Q.value = 1.2;
+  filter.frequency.setValueAtTime(fromFrequency, now); filter.frequency.exponentialRampToValueAtTime(toFrequency, now + seconds);
+  volume.gain.setValueAtTime(0.001, now);
+  volume.gain.exponentialRampToValueAtTime(loudness, now + seconds * 0.4);
+  volume.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+  source.connect(filter).connect(volume).connect(audioContext.destination);
+  source.start(now); source.stop(now + seconds);
+}
+
+// A whip: a short rising swish as it is flung back...
+function playWhipSwish(seconds) {
+  if (!audioContext || !noiseBuffer) return;
+  const now = audioContext.currentTime;
+  const source = audioContext.createBufferSource(), filter = audioContext.createBiquadFilter(), volume = audioContext.createGain();
+  source.buffer = noiseBuffer;
+  filter.type = 'bandpass'; filter.Q.value = 1.5;
+  filter.frequency.setValueAtTime(400, now); filter.frequency.exponentialRampToValueAtTime(2600, now + seconds);
+  volume.gain.setValueAtTime(0.001, now);
+  volume.gain.exponentialRampToValueAtTime(0.9, now + seconds);
+  volume.gain.exponentialRampToValueAtTime(0.001, now + seconds + 0.03);
+  source.connect(filter).connect(volume).connect(audioContext.destination);
+  source.start(now); source.stop(now + seconds + 0.04);
+}
+
+// ...then the crack: a very sharp snap of noise with a faint echo off the lockers.
+function playWhipCrack() {
+  if (!audioContext || !noiseBuffer) return;
+  const now = audioContext.currentTime;
+  for (const [delay, loudness, length] of [[0, 0.75, 0.05], [0.07, 0.14, 0.09]]) {
+    const source = audioContext.createBufferSource(), filter = audioContext.createBiquadFilter(), volume = audioContext.createGain();
+    source.buffer = noiseBuffer;
+    filter.type = 'highpass'; filter.frequency.value = 1500;
+    volume.gain.setValueAtTime(loudness, now + delay);
+    volume.gain.exponentialRampToValueAtTime(0.001, now + delay + length);
+    source.connect(filter).connect(volume).connect(audioContext.destination);
+    source.start(now + delay, delay); source.stop(now + delay + length);
+  }
+}
+
 function playShatter() {
   if (!audioContext || !noiseBuffer) return;
   const now = audioContext.currentTime;
@@ -1144,13 +1339,13 @@ function updateArtist() {
     if (boss.y >= floorY) { boss.y = floorY; boss.state = 'hover'; boss.timer = isEnraged ? 90 : 130; playBeep(80, 0.2); }
   }
   boss.x = Math.max(arenaLeft(), Math.min(arenaRight() - boss.w, boss.x));
-  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2);
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, BOSS_DAMAGE);
 }
 
 function updatePaint() {
   for (const blob of paintBlobs) {
     blob.x += blob.vx; blob.y += blob.vy; blob.vy += 0.15;
-    if (!player.invincibleTimer && overlaps(player, blob)) { hurtPlayer(blob.x); blob.used = true; }
+    if (!player.invincibleTimer && overlaps(player, blob)) { hurtPlayer(blob.x, PROJECTILE_DAMAGE); blob.used = true; }
     if (isSolid(tileAt(blob.x, blob.y + blob.h))) blob.used = true;
   }
   paintBlobs = paintBlobs.filter(blob => !blob.used);
@@ -1181,13 +1376,13 @@ function updateBigMoney() {
     if (boss.timer <= 0) { boss.state = 'hover'; boss.timer = isEnraged ? 100 : 150; }
   }
   boss.x = Math.max(arenaLeft(), Math.min(arenaRight() - boss.w, boss.x));
-  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2);
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, BOSS_DAMAGE);
 }
 
 // Chad limps forward dragging Steve ('hover'), then winds up and charges in a lurching run ('swoop').
 const CHARGE_WINDUP = 40, CHARGE_RUN = 70;
 function updateStitched() {
-  const isEnraged = boss.health <= 80;
+  const isEnraged = boss.health <= boss.maxHealth / 2;
   const floorY = 21 * TILE_SIZE - boss.h;
   const distance = player.x + player.w / 2 - (boss.x + boss.w / 2);
   if (boss.state === 'transforming') {
@@ -1197,21 +1392,21 @@ function updateStitched() {
   if (boss.state === 'hover') {
     boss.direction = Math.sign(distance) || 1;
     // An uneven limp: he surges, then nearly stops.
-    boss.x += boss.direction * (frameCount % 40 < 24 ? 0.9 : 0.15);
+    boss.x += boss.direction * (frameCount % 40 < 24 ? 1.2 : 0.25);
     boss.y = floorY;
     if (boss.timer <= 0) { boss.state = 'swoop'; boss.timer = CHARGE_WINDUP + CHARGE_RUN; playBeep(90, 0.4, 'sawtooth'); }
   } else {
     if (boss.timer === CHARGE_RUN) boss.direction = Math.sign(distance) || 1;   // committed from here
     if (boss.timer < CHARGE_RUN) {
-      boss.x += boss.direction * (isEnraged ? 3.6 : 2.9);
+      boss.x += boss.direction * (isEnraged ? 4.3 : 3.3);
       boss.y = floorY - Math.abs(Math.sin(boss.timer / 5)) * 7;                  // lurching steps
       if (boss.timer % 16 === 0) playBeep(70, 0.1, 'square');
     }
     const isAtWall = boss.x <= arenaLeft() || boss.x >= arenaRight() - boss.w;
-    if (boss.timer <= 0 || (isAtWall && boss.timer < CHARGE_RUN - 10)) { boss.state = 'hover'; boss.y = floorY; boss.timer = isEnraged ? 70 : 120; }
+    if (boss.timer <= 0 || (isAtWall && boss.timer < CHARGE_RUN - 10)) { boss.state = 'hover'; boss.y = floorY; boss.timer = isEnraged ? 50 : 95; }
   }
   boss.x = Math.max(arenaLeft(), Math.min(arenaRight() - boss.w, boss.x));
-  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2);
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, STITCH_DAMAGE);
 }
 
 // Lil' Bill and Small Change crouch for a moment, then hop at Kith. No two hops are the same height.
@@ -1232,7 +1427,7 @@ function updateFleas() {
     }
     flea.vy = Math.min(flea.vy + GRAVITY, MAX_FALL_SPEED);
     moveActor(flea);
-    if (!player.invincibleTimer && overlaps(player, flea)) hurtPlayer(flea.x + flea.w / 2);
+    if (!player.invincibleTimer && overlaps(player, flea)) hurtPlayer(flea.x + flea.w / 2, FLEA_DAMAGE);
   }
 }
 
@@ -1254,7 +1449,11 @@ function updateBoss() {
     if (hasPassed(ARENAS[currentArea].triggerColumn)) {
       boss.state = 'transforming'; boss.timer = 120;
       setArenaBars(GATE);   // lock the player in
-      showMessage({artist: "ERIN: I'm gender SPECTRUM!", crowe: 'MRS. CROWE: No hall pass?!', money: 'BIG MONEY: Cover me in CASH!', stitch: "CHAD: Look what they did to us!"}[boss.kind]);
+      if (boss.kind === 'stitch') {   // they have words before they attack
+        boss.timer = 45;
+        talkingTo = {dialogue: STITCH_TALK}; dialogueIndex = 0; gameState = 'talk'; talkPause = 30; messageTimer = 0;
+        player.vx = 0;
+      } else showMessage({artist: "ERIN: I'm gender SPECTRUM!", crowe: 'MRS. CROWE: No hall pass?!', money: 'BIG MONEY: Cover me in CASH!'}[boss.kind]);
       if (boss.kind === 'money') fleas = [makeFlea(11, FLEA_HEALTH, false), makeFlea(16, 60, true)];
       playBeep(70, 1.5, 'sawtooth');
     }
@@ -1287,12 +1486,13 @@ function updateBoss() {
     if (boss.timer <= 0) { boss.state = 'hover'; boss.timer = isEnraged ? 55 : 100; }
   }
   boss.x = Math.max(arenaLeft(), Math.min(arenaRight() - boss.w, boss.x));
-  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2);
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, BOSS_DAMAGE);
 }
 
-function hurtPlayer(sourceX) {
-  player.health -= damageTaken();
-  showNumber(player.x + player.w / 2, player.y, '-' + damageTaken(), '#ff7a68');
+function hurtPlayer(sourceX, baseDamage = ZOMBIE_DAMAGE) {
+  const damage = damageTaken(baseDamage);
+  player.health -= damage;
+  showNumber(player.x + player.w / 2, player.y, '-' + damage, '#ff7a68');
   player.invincibleTimer = 70;
   player.vx = player.x < sourceX ? -2.5 : 2.5;
   player.vy = -2.5;
@@ -1349,32 +1549,42 @@ function updatePlayer() {
   if (!heldKeys.jump && player.vy < -2) player.vy = -2;
   // A dash holds Kith level, even over a gap.
   player.vy = player.dashTimer ? 0 : Math.min(player.vy + GRAVITY, MAX_FALL_SPEED);
+  // The drama cape catches the air: holding Jump on the way down makes it a slow glide.
+  player.isGliding = Boolean(progress.hasCape && heldKeys.jump && !player.onGround && !player.dashTimer && player.vy > GLIDE_SPEED);
+  if (player.isGliding) player.vy = GLIDE_SPEED;
   const wasOnGround = player.onGround;
   moveActor(player);
   if (player.dashTimer && wasOnGround && !player.onGround) player.onGround = false;
   if (player.onGround) { player.canAirJump = true; player.hasAirDashed = false; }
 
-  const weapon = WEAPONS[equippedWeapon];
-  if (justPressed.whip && !player.whipTimer) { player.whipTimer = weapon.swingFrames; player.whipId++; playBeep(700, 0.06, 'triangle'); }
+  const weapon = currentWeapon();
+  if (justPressed.whip && !player.whipTimer) { player.whipTimer = weapon.swingFrames; player.whipId++;
+    player.isAimingUp = Boolean(weapon.isWhip && heldKeys.up);   // locked in for the whole swing
+    if (weapon.isWhip) playWhipSwish(weapon.swingFrames * ROPE_WINDUP / 60); else {   // a whoosh, deeper and longer for heavy weapons
+      const seconds = 0.08 + weapon.swingFrames / 300, pitch = 2200 - weapon.swingFrames * 35;
+      playNoise(seconds, 0.9, pitch, pitch * 0.35);
+    } }
   if (player.whipTimer) {
     player.whipTimer--;
     // A weapon only hurts during the middle of the swing.
     const progress = 1 - player.whipTimer / weapon.swingFrames;
     // The rope only hits once it has snapped forward.
     const isRope = Boolean(weapon.isWhip);   // the rope and the cord swing the same way
-    if (isRope && player.whipTimer === Math.round(weapon.swingFrames * (1 - ROPE_WINDUP))) playBeep(950, 0.05, 'triangle');
-    if (progress > (isRope ? 0.55 : 0.25) && progress < (isRope ? 0.88 : 0.75)) {
-      const hitBox = {x: player.facing > 0 ? player.x + player.w : player.x - weapon.reach, y: player.y + 8, w: weapon.reach, h: 24};
+    // The crack comes as the whip reaches full length, a third of the way through the forward stroke.
+    if (isRope && player.whipTimer === Math.round(weapon.swingFrames * (1 - ROPE_WINDUP) * 0.65)) playWhipCrack();
+    const isSideSwing = SIDE_SWINGS.includes(equippedWeapon);
+    if (progress > (isRope ? 0.55 : isSideSwing ? 0.4 : 0.25) && progress < (isRope ? 0.88 : 0.75)) {
+      const hitBoxes = attackBoxes(weapon), isHit = target => hitBoxes.some(box => overlaps(box, target));
       for (const zombie of zombies)
         // whipId stops one swing from hitting the same zombie twice.
-        if (zombie.health > 0 && zombie.lastWhipId !== player.whipId && overlaps(hitBox, zombie)) {
+        if (zombie.health > 0 && zombie.lastWhipId !== player.whipId && isHit(zombie)) {
           zombie.lastWhipId = player.whipId;
           damageZombie(zombie, player.facing, strike(zombie, weapon.damage));
         }
-      for (const lamp of lamps) if (!lamp.isBroken && overlaps(hitBox, lamp)) breakLamp(lamp);
+      for (const lamp of lamps) if (!lamp.isBroken && isHit(lamp)) breakLamp(lamp);
       for (const flea of fleas)
-        if (flea.lastWhipId !== player.whipId && overlaps(hitBox, flea)) { flea.lastWhipId = player.whipId; damageFlea(flea, weapon.damage); }
-      if (boss.lastWhipId !== player.whipId && overlaps(hitBox, boss)) { boss.lastWhipId = player.whipId; damageBoss(weapon.damage); }
+        if (flea.lastWhipId !== player.whipId && isHit(flea)) { flea.lastWhipId = player.whipId; damageFlea(flea, weapon.damage); }
+      if (boss.lastWhipId !== player.whipId && isHit(boss)) { boss.lastWhipId = player.whipId; damageBoss(weapon.damage); }
     }
   }
 
@@ -1387,9 +1597,9 @@ function updatePennyShots() {
     shot.x += shot.vx;
     shot.y += shot.vy;
     for (const zombie of zombies)
-      if (!shot.used && zombie.health > 0 && overlaps(shot, zombie)) { shot.used = true; damageZombie(zombie, Math.sign(shot.vx), strike(zombie, HIT_DAMAGE)); }
-    for (const flea of fleas) if (!shot.used && overlaps(shot, flea)) { shot.used = true; damageFlea(flea, HIT_DAMAGE); }
-    if (!shot.used && boss.state !== 'dead' && overlaps(shot, boss)) { shot.used = true; damageBoss(HIT_DAMAGE); }
+      if (!shot.used && zombie.health > 0 && overlaps(shot, zombie)) { shot.used = true; damageZombie(zombie, Math.sign(shot.vx), strike(zombie, secondaryDamage(HIT_DAMAGE))); }
+    for (const flea of fleas) if (!shot.used && overlaps(shot, flea)) { shot.used = true; damageFlea(flea, secondaryDamage(HIT_DAMAGE)); }
+    if (!shot.used && boss.state !== 'dead' && overlaps(shot, boss)) { shot.used = true; damageBoss(secondaryDamage(HIT_DAMAGE)); }
     for (const lamp of lamps) if (!shot.used && !lamp.isBroken && overlaps(shot, lamp)) { shot.used = true; breakLamp(lamp); }
     if (isSolid(tileAt(shot.x, shot.y)) || Math.abs(shot.x - player.x) > 380 || shot.y < 0) shot.used = true;
   }
@@ -1404,57 +1614,62 @@ function updateBoomerang() {
     cross.x += cross.aimX * cross.outSpeed;
     cross.y += cross.aimY * cross.outSpeed;
     cross.outSpeed -= BOOMERANG_DRAG;
-    if (cross.outSpeed <= 0 || isSolid(tileAt(cross.x + 7, cross.y + 7))) { cross.isReturning = true; cross.struck.clear(); }
+    if (cross.outSpeed <= 0 || isSolid(tileAt(cross.x + cross.w / 2, cross.y + cross.h / 2))) { cross.isReturning = true; cross.struck.clear(); }
   } else {
-    const dx = player.x + 1 - cross.x, dy = player.y + 12 - cross.y, distance = Math.hypot(dx, dy);
+    const dx = player.x + 8 - cross.w / 2 - cross.x, dy = player.y + 19 - cross.h / 2 - cross.y, distance = Math.hypot(dx, dy);
     cross.speed = Math.min(BOOMERANG_SPEED, cross.speed + 0.25);
     if (distance <= cross.speed + 6) { boomerang = null; playBeep(880, 0.05, 'triangle'); return; }
     cross.x += dx / distance * cross.speed; cross.y += dy / distance * cross.speed;
   }
   const isNew = target => !cross.struck.has(target) && overlaps(cross, target) && Boolean(cross.struck.add(target));
   for (const zombie of zombies)
-    if (zombie.health > 0 && isNew(zombie)) damageZombie(zombie, Math.sign(zombie.x - player.x) || cross.direction, strike(zombie, BOOMERANG_DAMAGE));
-  for (const flea of fleas) if (isNew(flea)) damageFlea(flea, BOOMERANG_DAMAGE);
-  if (boss.state !== 'dead' && isNew(boss)) damageBoss(BOOMERANG_DAMAGE);
+    if (zombie.health > 0 && isNew(zombie)) damageZombie(zombie, Math.sign(zombie.x - player.x) || cross.direction, strike(zombie, secondaryDamage(BOOMERANG_DAMAGE)));
+  for (const flea of fleas) if (isNew(flea)) damageFlea(flea, secondaryDamage(BOOMERANG_DAMAGE));
+  if (boss.state !== 'dead' && isNew(boss)) damageBoss(secondaryDamage(BOOMERANG_DAMAGE));
   for (const lamp of lamps) if (!lamp.isBroken && overlaps(cross, lamp)) breakLamp(lamp);
 }
 
-// Panthers prowl, crouch when they spot Kith, then pounce.
-const PANTHER_HEALTH = 45;
-const CHARGE_SPEED = 3.6, CHARGE_PAUSE = 16, CHARGE_FRAMES = 55;
+// Panthers burst in from off screen on the right and race to the left, leaping as they reach Kith.
+// They never turn back, and are gone once they leave the left side of the screen.
+const PANTHER_HEALTH = 10;               // one good hit stops one
+const PANTHER_SPEED = 4.2, PANTHER_LEAP = -4.6, PANTHER_HOP = -2.4;
+const PANTHER_TRIGGER = 300;             // pixels ahead of its spot at which a panther is set loose
+let pantherQueue = [];                   // panthers that have not appeared yet
+
+function releasePanther() {
+  zombies.push({x: camera.x + SCREEN_WIDTH + 12, y: 21 * TILE_SIZE - 24, w: 40, h: 24, vx: -PANTHER_SPEED, vy: 0, isPanther: true,
+    health: PANTHER_HEALTH, facing: -1, homeX: 0, hurtTimer: 0, lastWhipId: 0, onGround: true, hasLeapt: false});
+  playBeep(110, 0.3, 'sawtooth');
+}
+
+function updatePantherQueue() {
+  pantherQueue = pantherQueue.filter(waiting => {
+    if (player.x < waiting.triggerX || --waiting.delay > 0) return true;
+    releasePanther();
+    return false;
+  });
+}
+
+// They run along the ground floor and ignore walls, so they can start beyond the edge of the room.
 function updatePanther(panther) {
-  const distance = player.x + player.w / 2 - (panther.x + panther.w / 2);
-  if (panther.hurtTimer) { panther.hurtTimer--; panther.vx *= 0.85; panther.crouchTimer = panther.chargePause = panther.chargeTimer = 0; panther.isPouncing = false; }
-  else if (!panther.onGround) { /* mid-pounce: keep flying */ }
-  else if (panther.isPouncing) { panther.isPouncing = false; panther.chargePause = CHARGE_PAUSE; panther.vx = 0; }   // just landed
-  else if (panther.chargePause) {
-    panther.vx = 0;
-    panther.facing = Math.sign(distance) || 1;
-    if (!--panther.chargePause) { panther.chargeTimer = CHARGE_FRAMES; playBeep(110, 0.3, 'sawtooth'); }
-  } else if (panther.chargeTimer) {   // runs flat out in one direction until the charge ends or it hits a wall
-    panther.chargeTimer--;
-    panther.vx = panther.facing * CHARGE_SPEED;
+  const floorY = 21 * TILE_SIZE - panther.h;
+  if (panther.hurtTimer) panther.hurtTimer--;
+  const gap = panther.x - (player.x + player.w);   // how far it still is from Kith
+  if (panther.onGround) {
+    if (!panther.hasLeapt && gap > 20 && gap < 90) { panther.vy = PANTHER_LEAP; panther.hasLeapt = true; panther.onGround = false; playBeep(150, 0.25, 'sawtooth'); }
+    else if (frameCount % 28 === 0) { panther.vy = PANTHER_HOP; panther.onGround = false; }   // a bounding stride
   }
-  else if (panther.crouchTimer) {
-    panther.vx = 0;
-    panther.facing = Math.sign(distance) || 1;
-    if (!--panther.crouchTimer) { panther.vx = panther.facing * 3.4; panther.vy = -3.6; panther.restTimer = 70; panther.isPouncing = true; panther.onGround = false; playBeep(150, 0.25, 'sawtooth'); }
-  } else {
-    if (panther.restTimer) panther.restTimer--;
-    const isHunting = Math.abs(distance) < 150 && Math.abs(player.y + player.h - panther.y - panther.h) < 60;
-    if (isHunting) panther.facing = Math.sign(distance) || 1;
-    else if (Math.abs(panther.x - panther.homeX) > 70) panther.facing = Math.sign(panther.homeX - panther.x);
-    if (isHunting && !panther.restTimer && Math.abs(distance) < 120) panther.crouchTimer = 24;
-    panther.vx = panther.facing * (isHunting ? 1.1 : 0.5);
-  }
-  panther.hitWall = false;
+  panther.vx = -PANTHER_SPEED;
+  panther.x += panther.vx;
   panther.vy = Math.min(panther.vy + GRAVITY, MAX_FALL_SPEED);
-  moveActor(panther);
-  if (panther.hitWall && !panther.hurtTimer) { panther.facing *= -1; panther.chargeTimer = 0; }
-  if (!player.invincibleTimer && !panther.hurtTimer && overlaps(player, panther)) hurtPlayer(panther.x + panther.w / 2);
+  panther.y += panther.vy;
+  if (panther.y >= floorY) { panther.y = floorY; panther.vy = 0; panther.onGround = true; }
+  if (panther.x + panther.w < camera.x - 40) { panther.health = 0; panther.hurtTimer = 0; return; }   // gone
+  if (!player.invincibleTimer && !OUTFITS[progress.outfit].ignoredByPanthers && overlaps(player, panther)) hurtPlayer(panther.x + panther.w / 2, PANTHER_DAMAGE);
 }
 
 function updateZombies() {
+  updatePantherQueue();
   for (const zombie of zombies) {
     if (zombie.health <= 0) continue;
     if (zombie.isPanther) { updatePanther(zombie); continue; }
@@ -1500,7 +1715,7 @@ function dropSecondary(id) {
 
 function useSecondary() {
   const id = currentSecondary();
-  if (!id) { showMessage('Nothing yet. Keep breaking lights.'); return; }
+  if (!id) { showMessage('Nothing yet. Break a light.'); return; }
   const {cost} = SECONDARIES[id];
   if (player.ankhs < cost) { showMessage(cost === 1 ? 'No ankhs. Break a hall light.' : 'The ' + SECONDARIES[id].name.toLowerCase() + ' needs ' + cost + ' ankhs.'); return; }
   if (id === 'speaker') {
@@ -1511,9 +1726,16 @@ function useSecondary() {
     player.ankhs -= cost;
     // Holding Up throws it at an angle. (aimX, aimY) is the direction of the throw.
     const aimX = player.facing * (heldKeys.up ? 0.71 : 1), aimY = heldKeys.up ? -0.71 : 0;
-    boomerang = {x: player.x + (player.facing > 0 ? 14 : -12), y: player.y + 12, w: 14, h: 14,
+    boomerang = {x: player.x + (player.facing > 0 ? 8 : -18), y: player.y + 6, w: 26, h: 26,
       aimX, aimY, outSpeed: BOOMERANG_SPEED, direction: player.facing, speed: 0, isReturning: false, struck: new Set()};
     playBeep(520, 0.12, 'triangle');
+  } else if (id === 'molotov') {
+    if (player.snapCooldown) return;
+    player.ankhs -= cost; player.snapCooldown = 30;
+    // An overhand lob. Holding Up sends it higher and not as far.
+    molotovs.push({x: player.x + (player.facing > 0 ? 14 : -6), y: player.y + 8, w: 8, h: 10,
+      vx: player.facing * (heldKeys.up ? 1.8 : 3.1), vy: heldKeys.up ? -5.2 : -3.2});
+    playNoise(0.18, 0.5, 900, 300);
   } else if (!player.snapCooldown) {
     player.ankhs -= cost; player.snapCooldown = 16;
     pennyShots.push({x: player.x + (player.facing > 0 ? 16 : -4), y: player.y + 16, w: 4, h: 4,
@@ -1532,11 +1754,56 @@ function updateRiff() {
   if (player.y > top && !isSolid(tileAt(player.x + 8, player.y - 2))) player.y -= 1;
   // The drop hits one second in.
   if (player.riffTimer === RIFF_FRAMES - 60) {
-    for (const zombie of zombies) if (zombie.health > 0) damageZombie(zombie, zombie.x < player.x ? -1 : 1, RIFF_DAMAGE);
-    for (const flea of [...fleas]) damageFlea(flea, RIFF_DAMAGE);
-    damageBoss(RIFF_DAMAGE);   // bosses are too tough to fall to one song
+    for (const zombie of zombies) if (zombie.health > 0) damageZombie(zombie, zombie.x < player.x ? -1 : 1, secondaryDamage(RIFF_DAMAGE));
+    for (const flea of [...fleas]) damageFlea(flea, secondaryDamage(RIFF_DAMAGE));
+    damageBoss(secondaryDamage(RIFF_DAMAGE));   // bosses are too tough to fall to one song
     paintBlobs = [];
   }
+}
+
+// A bottle breaks on the first enemy, wall or floor it meets, and its holy fire drops to the ground.
+function updateMolotovs() {
+  for (const bottle of molotovs) {
+    bottle.vy = Math.min(bottle.vy + 0.22, MAX_FALL_SPEED);
+    bottle.hitWall = false;
+    moveActor(bottle);
+    const hitEnemy = zombies.some(zombie => zombie.health > 0 && overlaps(bottle, zombie))
+      || fleas.some(flea => overlaps(bottle, flea)) || (boss.state !== 'dead' && overlaps(bottle, boss));
+    if (!hitEnemy && !bottle.hitWall && !bottle.onGround) continue;
+    bottle.isBroken = true;
+    fires.push({x: bottle.x - 20, y: bottle.y - 6, w: 48, h: 16, vx: 0, vy: 0, timer: FIRE_FRAMES, struck: new Map()});
+    playShatter();
+    playNoise(0.6, 0.6, 500, 1500);
+  }
+  molotovs = molotovs.filter(bottle => !bottle.isBroken && bottle.y < levelMap.length * TILE_SIZE);
+  for (const fire of fires) {
+    fire.timer--;
+    fire.vy = Math.min(fire.vy + GRAVITY, MAX_FALL_SPEED);
+    moveActor(fire);
+    // True if this target is in the flames and hasn't been burned during the current tick.
+    const burns = target => {
+      if (!overlaps(fire, target) || (fire.struck.get(target) ?? Infinity) - fire.timer < FIRE_TICK) return false;
+      fire.struck.set(target, fire.timer);
+      return true;
+    };
+    for (const zombie of zombies) if (zombie.health > 0 && burns(zombie)) damageZombie(zombie, 0, strike(zombie, secondaryDamage(MOLOTOV_DAMAGE)));
+    for (const flea of [...fleas]) if (burns(flea)) damageFlea(flea, secondaryDamage(MOLOTOV_DAMAGE));
+    if (boss.state !== 'dead' && burns(boss)) damageBoss(secondaryDamage(MOLOTOV_DAMAGE));
+  }
+  fires = fires.filter(fire => fire.timer > 0);
+}
+
+// Bottles with a burning rag, and blue-white holy flames.
+function drawMolotovs() {
+  for (const bottle of molotovs) drawSecondary('molotov', bottle.x - 2, bottle.y - 3);
+  for (const fire of fires)
+    for (let flame = 0; flame < 8; flame++) {
+      const height = (5 + (flame * 7 + Math.floor(frameCount / 4) * 5) % 12) * Math.min(1, fire.timer / 30);
+      const x = fire.x + flame * 6, base = fire.y + fire.h;
+      fillRect(x, base - height, 6, height, '#3a7bd8');
+      fillRect(x + 1, base - height * 0.7, 4, height * 0.7, '#8fe0ff');
+      fillRect(x + 2, base - height * 0.4, 2, height * 0.4, '#ffffff');
+    }
 }
 
 // Pickups, checkpoints, death and winning.
@@ -1565,7 +1832,7 @@ function updateProgress() {
     }
     if (drop.isWaiting) { if (!overlaps(player, drop)) drop.isWaiting = false; continue; }
     if (overlaps(player, drop)) {
-      if (CONSUMABLES[drop.id] && itemCount(drop.id) >= MAX_CARRIED) continue;   // full up: leave it lying
+      if (drop.id === 'hallpass' && itemCount(drop.id) >= MAX_CARRIED) continue;   // full up: leave it lying
       drop.used = true;
       if (CONSUMABLES[drop.id]) { changeItemCount(drop.id, 1); showMessage('Got a ' + CONSUMABLES[drop.id].name + '! Tab to use.'); playBeep(880, 0.2); }
       else if (SECONDARIES[drop.id]) takeSecondary(drop.id);
@@ -1599,6 +1866,15 @@ function updateProgress() {
       playBeep(990, 0.4);
     }
   }
+  placeFoundOutfits();   // some only turn up once something has happened in the room
+  if (cape) {
+    moveActor(cape);
+    if (overlaps(player, cape)) {
+      cape = null; progress.hasCape = true;
+      showMessage('Drama cape! Hold Jump to glide.');
+      playBeep(990, 0.4);
+    }
+  }
   if (socks) {
     socks.vy = Math.min(socks.vy + GRAVITY, MAX_FALL_SPEED);
     moveActor(socks);
@@ -1609,11 +1885,7 @@ function updateProgress() {
       playBeep(990, 0.4);
     }
   }
-  if (currentArea === 0 && player.x > 67 * TILE_SIZE) {
-    changeArea(1, 48, 296);
-    checkpoint = {area: 1, x: 48, y: 296};
-    showMessage('Something is wrong. Head east.');
-  }
+  if (currentArea === 0 && player.x > 67 * TILE_SIZE && player.onGround) startEntering();
   // A hall's ceiling gap leads up to its stairwell; the stairwell's floor hole leads back.
   const {stairsUp, stairsDown} = AREAS[currentArea];
   if (stairsUp && player.y < 125) {
@@ -1676,14 +1948,48 @@ function equipWeapon(id) {
 }
 
 // ---------- Inventory ----------
-let menuTab = 0, menuRow = 0;   // tab 0 = weapons, 1 = clothes, 2 = items, 3 = controls
-const ITEMS_TAB = 2, CONTROLS_TAB = 3;
+let menuTab = 0, menuRow = 0;   // tab 0 = weapons, 1 = clothes, 2 = items, 3 = abilities, 4 = controls, 5 = options
+const ITEMS_TAB = 2, ABILITIES_TAB = 3, CONTROLS_TAB = 4, OPTIONS_TAB = 5;
+// The three buttons across the top: [title, the tab it opens].
+const HEADER_TABS = [['Inventory', 0], ['Controls', CONTROLS_TAB], ['Options', OPTIONS_TAB]];
+const HEADER_LEFT = 51, HEADER_WIDTH = 46, HEADER_STEP = 48;
+// Choices on the options tab. Both throw away unsaved progress, so each must be picked twice.
+const OPTIONS = [
+  {name: 'Restart game',  info: 'Begin again from the start', run: () => startNewGame()},
+  {name: 'Exit game',     info: 'Return to the title screen', run: () => exitToTitle()}
+];
+let optionRow = 0, isConfirmingOption = false;
+
+// A web page can't close itself, so leaving the game means going back to the title.
+function exitToTitle() {
+  resetGame();
+  gameState = 'title';
+  messageTimer = 0;
+  heldKeys = {};
+}
+
+function openMenuTab(tab) { menuTab = tab; menuRow = 0; optionRow = 0; isConfirmingOption = false; }
+
+function chooseOption() {
+  if (!isConfirmingOption) { isConfirmingOption = true; playBeep(200, 0.2); return; }
+  isConfirmingOption = false;
+  playBeep(600);
+  OPTIONS[optionRow].run();
+}
+const ITEM_TAB_WIDTH = 50;
+// Keepsakes that give Kith new moves. They are always on once found.
+const ABILITIES = {
+  kicks: {name: 'Lucky kicks', info: 'Double jump: Jump again in mid-air', isOwned: () => hasDoubleJump},
+  socks: {name: 'Dash socks',  info: 'Air dash: double-tap in mid-air',    isOwned: () => progress.hasSocks},
+  cape:  {name: 'Drama cape',  info: 'Glide: hold Jump while falling',     isOwned: () => progress.hasCape}
+};
 // The instructions shown on the controls tab: [what it does, what to press].
-const CONTROLS = [['Move', 'Arrows or A D'], ['Dash', 'Tap a direction twice'], ['Jump', 'Space or Z'], ['Aim throws upward', 'Hold Up or W'], ['Drop down', 'Down + Jump'],
+const CONTROLS = [['Move', 'Arrows or A D'], ['Dash', 'Tap a direction twice'], ['Jump', 'Space or Z'], ['Aim throws and whips up', 'Hold Up or W'], ['Drop down', 'Down + Jump'],
   ['Attack, talk, save, shop', 'J or X'], ['Secondary weapon', 'K or C'], ['Inventory', 'Tab (Esc also works)'], ['Map', 'N'], ['Start', 'Enter'], ['Mute music', 'M']];
 
 // Only items Kith owns are listed.
-const tabItems = () => menuTab === ITEMS_TAB ? Object.keys(CONSUMABLES).filter(itemCount)
+const tabItems = () => menuTab === ABILITIES_TAB ? Object.keys(ABILITIES).filter(id => ABILITIES[id].isOwned())
+  : menuTab === ITEMS_TAB ? Object.keys(CONSUMABLES).filter(itemCount)
   : Object.keys(menuTab ? OUTFITS : WEAPONS).filter(id => (menuTab ? progress.ownedOutfits : ownedWeapons).includes(id));
 const ROW_HEIGHT = 19, VISIBLE_ROWS = 6;
 // Index of the top row on screen, chosen so the cursor stays visible.
@@ -1692,7 +1998,7 @@ const firstVisibleRow = (cursor, count) => Math.max(0, Math.min(cursor - VISIBLE
 // Equips the highlighted item, if Kith has it.
 function equipSelected() {
   const id = tabItems()[menuRow];
-  if (!id) return;
+  if (!id || menuTab === ABILITIES_TAB) return;   // abilities need no equipping
   if (menuTab === ITEMS_TAB) useItem(id);
   else if (menuTab) {
     progress.outfit = id;
@@ -1703,9 +2009,14 @@ function equipSelected() {
 
 // The inventory pauses the game.
 function updateMenu() {
-  if (justPressed.left || justPressed.right) { menuTab = Math.max(0, Math.min(CONTROLS_TAB, menuTab + (justPressed.right ? 1 : -1))); menuRow = 0; playBeep(400); }
+  if (justPressed.left || justPressed.right) { openMenuTab(Math.max(0, Math.min(OPTIONS_TAB, menuTab + (justPressed.right ? 1 : -1)))); playBeep(400); }
   if (justPressed.menu) { gameState = 'play'; return; }
   if (menuTab === CONTROLS_TAB) return;   // nothing to select there
+  if (menuTab === OPTIONS_TAB) {
+    if (justPressed.up || justPressed.down || justPressed.jump) { optionRow = (optionRow + 1) % OPTIONS.length; isConfirmingOption = false; playBeep(400); }
+    if (justPressed.whip || justPressed.start) chooseOption();
+    return;
+  }
   const step = (justPressed.down ? 1 : 0) - (justPressed.up || justPressed.jump ? 1 : 0);
   if (step && tabItems().length) { menuRow = (menuRow + step + tabItems().length) % tabItems().length; playBeep(400); }
   if (justPressed.whip || justPressed.start) equipSelected();
@@ -1714,12 +2025,20 @@ function updateMenu() {
 // A tap or click, in the 320 x 180 layout used to draw the screen.
 function tapMenu(x, y) {
   if (y > 164) { gameState = 'play'; return; }
-  if (y < 19) {   // the two tabs in the header
-    if (x >= 54 && x < 180) { menuTab = x < 117 ? 0 : CONTROLS_TAB; menuRow = 0; }
+  if (y < 19) {   // the buttons in the header
+    const button = HEADER_TABS[Math.floor((x - HEADER_LEFT) / HEADER_STEP)];
+    if (button) openMenuTab(button[1]);
+    return;
+  }
+  if (menuTab === OPTIONS_TAB) {   // tap a choice once to pick it, again to confirm
+    const row = OPTIONS.findIndex((option, index) => x >= 60 && x < 260 && y >= 44 + index * 36 && y < 74 + index * 36);
+    if (row < 0) return;
+    if (row !== optionRow) { optionRow = row; isConfirmingOption = false; }
+    chooseOption();
     return;
   }
   if (x < 112 || menuTab === CONTROLS_TAB) return;
-  if (y >= 22 && y < 38) { menuTab = Math.min(ITEMS_TAB, Math.floor((x - 112) / 67)); menuRow = 0; return; }
+  if (y >= 22 && y < 38) { menuTab = Math.min(ABILITIES_TAB, Math.floor((x - 112) / ITEM_TAB_WIDTH)); menuRow = 0; return; }
   const row = Math.floor((y - 40) / ROW_HEIGHT);
   const index = firstVisibleRow(menuRow, tabItems().length) + row;
   if (row >= 0 && row < VISIBLE_ROWS && index < tabItems().length) { menuRow = index; equipSelected(); }
@@ -1736,7 +2055,7 @@ function buySelected() {
   const id = shopItems()[shopRow];
   if (!id) return;
   if (progress.cash < PRICES[id]) { showMessage('Not enough cash. Hit some lights.'); playBeep(120, 0.2); return; }
-  if (CONSUMABLES[id] && itemCount(id) >= MAX_CARRIED) { showMessage("You can't carry any more."); playBeep(120, 0.2); return; }
+  if (id === 'hallpass' && itemCount(id) >= MAX_CARRIED) { showMessage("You can't carry any more."); playBeep(120, 0.2); return; }
   progress.cash -= PRICES[id];
   if (CONSUMABLES[id]) changeItemCount(id, 1);
   else if (WEAPONS[id]) ownedWeapons.push(id); else progress.ownedOutfits.push(id);
@@ -1885,8 +2204,29 @@ const REUNION_TALK = [
 // Ken again, this time inside. He is there once Erin is beaten.
 NPCS.kenInside = {area: 2, x: 84 * TILE_SIZE, y: 296, w: 16, h: 40, isPresent: () => defeatedBosses.has(2) && (!progress.reunionDone || NPCS.kenInside.isWalking),
   dialogue: REUNION_TALK.slice(1)};
+const STITCH_TALK = [
+  {speaker: 'CHAD', lines: ["What did they do to us?! You're right,", "I'm never going to get bitches", 'like this.']},
+  {speaker: 'STEVE', lines: ["Now at least you'll know what it's", "like. I don't care for this situation", 'either.']},
+  {speaker: 'STEVE', lines: ['Someone should pay. HIM! Go kill him!']}
+];
+const MEETING_ROOM = 19;   // the locker room, after the gym
+const isMeetingPending = area => area === MEETING_ROOM && !progress.metKen;
+const MEETING_TALK = [
+  {speaker: 'KEN', lines: ["How's your progress?"]},
+  {speaker: 'KITH', lines: ['Someone is behind this all.', 'I just know it.']},
+  {speaker: 'KEN', lines: ['Who could it be?']},
+  {speaker: 'KITH', lines: ["I'm not sure, but I do have a", 'suspicion.']},
+  {speaker: 'KEN', lines: ['Go panthers!'], glance: true},   // he looks behind himself first
+  {speaker: 'KITH', lines: ['This is hardly the time for school', 'spirit']},
+  {speaker: 'KEN', lines: ['NO. GO! Panthers!']}
+];
+NPCS.kenLocker = {area: MEETING_ROOM, x: 15 * TILE_SIZE, y: 296, w: 16, h: 40, isAuto: true,
+  isPresent: () => !progress.metKen || NPCS.kenLocker.isWalking, dialogue: MEETING_TALK};
+const GLANCE_FRAMES = 100, KEN_RUN_SPEED = 3.5;
+let glanceTimer = 0;
+
 const BIG_MONEY_TALK = [
-  {speaker: 'BIG MONEY', lines: ['You just wait and see! Some one here', 'said they could cover me in cash!']},
+  {speaker: 'BIG MONEY', lines: ['You just wait and see! Someone here', 'said they could cover me in cash!']},
   {speaker: "LIL' BILL", lines: ['Make it, yeah! we gon make it BIG,', 'right BM?']},
   {speaker: 'BIG MONEY', lines: ['I done SAID stop calling me that!']},
   {speaker: 'SMALL CHANGE', lines: ['Clink clink! Me too! Me too!']}
@@ -1993,6 +2333,8 @@ const nearbyNpc = () => npcsHere().find(npc => !npc.isAuto && !npc.isWalking && 
 const WALK_IN_SPEED = 2.2, KEN_LEAVE_SPEED = 1.5;
 // Puts everyone who walks back where they start. Called whenever a room is loaded.
 function resetWalkers() {
+  glanceTimer = 0;
+  Object.assign(NPCS.kenLocker, {x: 15 * TILE_SIZE, isWalking: false, faces: undefined});
   Object.assign(NPCS.ken, {x: 58 * TILE_SIZE, isWalking: false, faces: undefined});
   Object.assign(NPCS.melissa, {x: 81 * TILE_SIZE, isWalking: false, faces: undefined, target: undefined});
   Object.assign(NPCS.kenInside, {x: 84 * TILE_SIZE, isWalking: false, faces: undefined});
@@ -2000,6 +2342,18 @@ function resetWalkers() {
 
 function updateWalkers() {
   if (gameState !== 'play') return;
+  const runner = NPCS.kenLocker;
+  if (runner.isWalking) {   // bolting off to the left
+    runner.x -= KEN_RUN_SPEED;
+    if (runner.x < camera.x - 40 || currentArea !== MEETING_ROOM) runner.isWalking = false;
+  }
+  // The meeting starts by itself once Kith is close.
+  if (isMeetingPending(currentArea) && player.onGround && Math.abs(player.x - runner.x) < 70) {
+    talkingTo = runner; dialogueIndex = 0; gameState = 'talk'; talkPause = 30; messageTimer = 0; glanceTimer = 0;
+    player.vx = 0; player.facing = player.x < runner.x ? 1 : -1;
+    playBeep(600);
+    return;
+  }
   const ken = NPCS.ken;
   if (ken.isWalking) {   // off to the left, until he is out of sight
     ken.x -= KEN_LEAVE_SPEED;
@@ -2040,10 +2394,17 @@ function updateWalkers() {
 
 // The game pauses while people talk. Attack, jump or Enter moves to the next box.
 function updateTalk() {
+  if (glanceTimer) {   // Ken turns to look behind him, then turns back
+    const ken = NPCS.kenLocker, towardKith = player.x < ken.x ? -1 : 1;
+    glanceTimer--;
+    ken.faces = glanceTimer > 25 && glanceTimer < 80 ? -towardKith : towardKith;
+    return;
+  }
   if (talkPause) { talkPause--; return; }
   if (!(justPressed.whip || justPressed.jump || justPressed.start)) return;
   dialogueIndex++;
   playBeep(600);
+  if (talkingTo.dialogue[dialogueIndex]?.glance) glanceTimer = GLANCE_FRAMES;
   if (dialogueIndex >= talkingTo.dialogue.length) {
     gameState = 'play';
     // When the argument ends, Chad grabs Steve and hauls him off.
@@ -2052,6 +2413,11 @@ function updateTalk() {
     if (talkingTo.isReunion) {
       progress.reunionDone = true;
       for (const walker of [NPCS.melissa, NPCS.kenInside]) Object.assign(walker, {isWalking: true, faces: 1});
+    }
+    if (talkingTo === NPCS.kenLocker) {   // he runs for it, and the panthers arrive
+      progress.metKen = true;
+      Object.assign(NPCS.kenLocker, {isWalking: true, faces: -1});
+      pantherQueue = [30, 60].map(delay => ({triggerX: 0, delay}));
     }
     if (talkingTo === NPCS.neitz) { progress.neitzGone = true; leavingTeacher = {x: NPCS.neitz.x}; }
   }
@@ -2116,8 +2482,134 @@ function saveProblem(data) {
 // True once this playthrough has saved or been resumed, so an older game's save isn't loaded by mistake.
 let hasSaveThisGame = false;
 
+// ---------- Going in through the front doors ----------
+const ENTRANCE_LEFT = 52 * TILE_SIZE + 238;   // left edge of the double doors in the woods
+const DOORS_OPEN_FRAMES = 140, FADE_AT = 140, ENTERED_AT = 175;
+let entering = 0;   // frames since he reached the doors
+
+function startEntering() {
+  entering = 0;
+  gameState = 'entering';
+  messageTimer = 0;
+  Object.assign(player, {vx: 0, vy: 0, dashTimer: 0, whipTimer: 0, invincibleTimer: 0, isGliding: false});
+  playNoise(2.2, 0.5, 200, 560);   // the hinges groan for as long as the doors are moving
+  playBeep(70, 1.6, 'sawtooth');
+}
+
+// Kith waits while the doors open, then the screen darkens and he is inside.
+function updateEntering() {
+  entering++;
+  if (entering < ENTERED_AT) return;
+  entering = 0;
+  gameState = 'play';
+  changeArea(1, 48, 296);
+  checkpoint = {area: 1, x: 48, y: 296};
+  showMessage('Something is wrong. Head east.');
+}
+
+// Fills a four-cornered shape, given its corners in order.
+function fillCorners(color, corners) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  corners.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath(); ctx.fill();
+}
+
+// Both doors swing inward on their outer hinges, drawn in perspective: the farther back a point on
+// a door is, the closer it is pulled toward the middle of the doorway at eye level.
+const DOOR_LEAF = 21, DOOR_HEIGHT = 64, VIEW_DISTANCE = 55, WIDEST_SWING = 1.4;   // swing is in radians
+function drawEntranceDoors(floorY) {
+  const time = gameState === 'entering' ? Math.min(1, entering / DOORS_OPEN_FRAMES) : 0;
+  const open = time * time * (3 - 2 * time);   // heavy doors: slow to start and slow to stop
+  const angle = open * WIDEST_SWING;
+  const middle = ENTRANCE_LEFT + DOOR_LEAF, eye = floorY - 34, top = floorY - DOOR_HEIGHT;
+  const project = (x, y, depth) => {
+    const shrink = VIEW_DISTANCE / (VIEW_DISTANCE + depth);
+    return [middle + (x - middle) * shrink, eye + (y - eye) * shrink];
+  };
+  if (open) {   // the hall beyond: a tiled floor running back, and red light at the far end
+    fillRect(ENTRANCE_LEFT, top, DOOR_LEAF * 2, DOOR_HEIGHT, '#12040a');
+    const back = [[ENTRANCE_LEFT, top], [middle + DOOR_LEAF, top], [middle + DOOR_LEAF, floorY], [ENTRANCE_LEFT, floorY]]
+      .map(([x, y]) => project(x, y, 70));
+    fillCorners('#2a0a14', [[ENTRANCE_LEFT, floorY], [middle + DOOR_LEAF, floorY], back[2], back[3]]);   // floor
+    fillCorners('#1e0710', [[ENTRANCE_LEFT, top], [middle + DOOR_LEAF, top], back[1], back[0]]);         // ceiling
+    fillCorners('rgba(216,35,60,' + (0.25 + open * 0.55) + ')', back);
+    for (const depth of [12, 28, 48]) {   // floor joints, closer together the farther they are
+      const [left, y] = project(ENTRANCE_LEFT, floorY, depth), [right] = project(middle + DOOR_LEAF, floorY, depth);
+      fillRect(left, y, right - left, 1, '#5a1828');
+    }
+  }
+  for (const side of [1, -1]) {   // 1 = left door, -1 = right door
+    const hinge = middle - side * DOOR_LEAF;
+    // A point on the door: "along" runs from the hinge (0) to the free edge (1), "down" from its top (0) to bottom (1).
+    const point = (along, down) => project(hinge + side * DOOR_LEAF * along * Math.cos(angle), top + DOOR_HEIGHT * down,
+      DOOR_LEAF * along * Math.sin(angle));
+    const quad = (color, from, to, high, low) => fillCorners(color, [point(from, high), point(to, high), point(to, low), point(from, low)]);
+    quad(PALETTE.k, 0, 1, 0, 1);
+    quad('#a0603a', 0.05, 0.95, 0.015, 0.985);
+    for (const [high, low] of [[0.08, 0.4], [0.62, 0.92]]) {   // two raised panels
+      quad('#6b3a22', 0.18, 0.82, high, low); quad('#b8744a', 0.28, 0.72, high + 0.04, low - 0.04);
+    }
+    quad('#f2c14e', 0.74, 0.86, 0.46, 0.57);   // handle
+    if (open) quad('rgba(10,0,10,' + open * 0.45 + ')', 0, 1, 0, 1);   // turning away from the light outside
+    // The thickness of the door shows along its free edge once it starts to turn.
+    const [edgeX, edgeTop] = point(1, 0), [, edgeBottom] = point(1, 1);
+    if (open) fillRect(side > 0 ? edgeX : edgeX - 1, edgeTop, 1, edgeBottom - edgeTop, '#6b3a22');
+  }
+}
+
+// ---------- The death screen ----------
+// One of these is chalked on the board each time, picked at random.
+const DEATH_QUOTES = [
+  'Class is dismissed. You, however, may stay.',
+  'Rest your head on the desk. No one will wake you.',
+  'The bell has rung, dear child, but not for you.',
+  'Such a promising student. Such a short attendance.',
+  'Stay after with us. We have all of eternity to review.',
+  'Your absence will be noted. Your presence is preferred.'
+];
+// All times are in frames since Kith fell.
+const KNEEL_AT = 35, LIE_AT = 70, TURN_AT = 105, CURTAINS_AT = 170, CHALK_AT = 225, FRAMES_PER_LETTER = 3, SKIP_AFTER = 100;
+let death = null;   // {timer, quote, x, y, facing}: x and y are where his feet were on screen
+
+const chalkDoneAt = () => CHALK_AT + death.quote.length * FRAMES_PER_LETTER;
+
 function die() {
+  heldKeys = {};
+  death = {timer: 0, quote: DEATH_QUOTES[Math.floor(Math.random() * DEATH_QUOTES.length)], facing: player.facing,
+    x: player.x + 8 - Math.floor(camera.x), y: player.y + player.h - Math.floor(camera.y), isOnGround: player.onGround};
+  gameState = 'dead';
+  messageTimer = 0;
+  tollBell();
+}
+
+// A slow church bell: a low note with two clashing overtones, ringing out.
+function tollBell() {
+  if (!audioContext || isMuted) return;
+  const now = audioContext.currentTime;
+  for (const [ratio, loudness] of [[1, 0.09], [2.4, 0.04], [3.01, 0.025]]) {
+    const oscillator = audioContext.createOscillator(), volume = audioContext.createGain();
+    oscillator.frequency.value = 196 * ratio;
+    volume.gain.setValueAtTime(loudness, now); volume.gain.exponentialRampToValueAtTime(0.0005, now + 2.6);
+    oscillator.connect(volume).connect(audioContext.destination);
+    oscillator.start(now); oscillator.stop(now + 2.7);
+  }
+}
+
+function updateDeath() {
+  death.timer++;
+  if (death.timer === 70 || death.timer === 140) tollBell();
+  const isWriting = death.timer > CHALK_AT && death.timer < chalkDoneAt();
+  if (isWriting && death.timer % 6 === 0) playNoise(0.06, 0.12, 3800, 2600);   // chalk on the board
+  if (!(justPressed.jump || justPressed.start || justPressed.whip) || death.timer < SKIP_AFTER) return;
+  if (death.timer < chalkDoneAt() + 20) death.timer = chalkDoneAt() + 20;   // first press: show it all
+  else leaveDeathScreen();
+}
+
+// Back to the last save, or to the title if this game was never saved.
+function leaveDeathScreen() {
   const data = hasSaveThisGame ? readSave() : null;
+  death = null;
   heldKeys = {};
   if (data && !saveProblem(data)) {
     resumeGame(data);
@@ -2127,7 +2619,100 @@ function die() {
     gameState = 'title';
     messageTimer = 0;
   }
-  playBeep(90, 0.6, 'sawtooth');
+}
+
+// Kith stands, sinks to his knees, falls on his front, then turns his head to the camera.
+function drawFallenKith() {
+  const image = outfitFrames[progress.outfit][0], {timer, facing, x} = death;
+  // If he fell in mid-air he keeps dropping until he reaches a resting place.
+  const y = death.isOnGround ? death.y : Math.min(Math.max(death.y, 230), death.y + timer * 4);
+  ctx.save();
+  ctx.translate(x, y);
+  if (timer >= LIE_AT) {
+    ctx.translate(0, -9); ctx.rotate(facing * Math.PI / 2); ctx.scale(facing * 1.5, 2);
+    // The head is drawn apart from the body so that it can turn.
+    const NECK = 13, middle = -8 + image.width / 2;
+    ctx.drawImage(image, 0, NECK, image.width, image.height - NECK, -8, -12 + NECK, image.width, image.height - NECK);
+    const front = frontImages[progress.outfit];
+    if (timer < TURN_AT) ctx.drawImage(image, 0, 0, image.width, NECK, -8, -12, image.width, NECK);
+    else ctx.drawImage(front, 0, 0, front.width, NECK - 1, middle - front.width / 2, -12, front.width, NECK - 1);   // stops above the hands
+  } else if (timer >= KNEEL_AT) {   // upper body drops as the legs fold
+    ctx.scale(facing * 1.5, 2);
+    const hips = Math.floor(image.height * 0.65);
+    ctx.drawImage(image, 0, hips, image.width, image.height - hips, -8, -5, image.width, 5);
+    ctx.drawImage(image, 0, 0, image.width, hips, -8, -5 - hips, image.width, hips);
+  } else {
+    ctx.scale(facing * 1.5, 2);
+    ctx.drawImage(image, -8, 1 - image.height);
+  }
+  ctx.restore();
+}
+
+// Splits the quote into lines that fit the board, without breaking words.
+function wrapWords(words, width) {
+  const lines = [''];
+  for (const word of words.split(' ')) {
+    const line = lines[lines.length - 1];
+    if (line && (line + ' ' + word).length > width) lines.push(word);
+    else lines[lines.length - 1] = line ? line + ' ' + word : word;
+  }
+  return lines;
+}
+
+function drawDeathScreen() {
+  const {timer} = death;
+  // The world fades to black behind him, and a red glow rises from below.
+  fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 'rgba(8,4,12,' + Math.min(1, timer / 60) + ')');
+  const glow = ctx.createLinearGradient(0, SCREEN_HEIGHT, 0, 130);
+  glow.addColorStop(0, 'rgba(170,20,40,' + Math.min(0.55, timer / 200) + ')'); glow.addColorStop(1, 'rgba(170,20,40,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 130, SCREEN_WIDTH, SCREEN_HEIGHT - 130);
+  if (timer < CHALK_AT) drawFallenKith();
+  if (timer < CURTAINS_AT) return;
+  // From here on, the 320 x 180 layout.
+  ctx.save();
+  ctx.scale(SCREEN_WIDTH / 320, SCREEN_HEIGHT / 180);
+  const arrival = Math.min(1, (timer - CURTAINS_AT) / (CHALK_AT - CURTAINS_AT));
+  // Chalkboard
+  ctx.globalAlpha = arrival;
+  fillRect(34, 22, 252, 90, '#8a5030'); fillRect(38, 26, 244, 82, '#1f4a38'); fillRect(34, 112, 252, 4, '#c98a4b');
+  fillRect(60, 109, 14, 3, '#f4f0e6'); fillRect(232, 108, 22, 4, '#565a6e');   // chalk and eraser
+  ctx.globalAlpha = 1;
+  // The words appear one letter at a time.
+  const lines = wrapWords(death.quote, 26);
+  let lettersLeft = Math.max(0, Math.floor((timer - CHALK_AT) / FRAMES_PER_LETTER));
+  ctx.font = "8px 'Press Start 2P', monospace"; ctx.textAlign = 'left'; ctx.fillStyle = '#f4f0e6';
+  lines.forEach((line, index) => {
+    const y = 72 - (lines.length - 1) * 8 + index * 16;
+    ctx.fillText(line.slice(0, lettersLeft), 160 - ctx.measureText(line).width / 2, y);
+    lettersLeft = Math.max(0, lettersLeft - line.length - 1);
+  });
+  // Red curtains slide in from both sides.
+  for (const side of [0, 1]) {
+    const edge = arrival * 30;
+    ctx.save();
+    if (side) { ctx.translate(320, 0); ctx.scale(-1, 1); }
+    for (let fold = 0; fold < 5; fold++) fillRect(edge - 30 + fold * 6, 0, 6, 180 - (fold % 2) * 3, fold % 2 ? '#7a1830' : '#a32438');
+    fillRect(edge - 22, 96, 22, 4, '#f2c14e');   // tie-back
+    ctx.restore();
+  }
+  const after = timer - chalkDoneAt();
+  if (after >= 0) {
+    ctx.textAlign = 'center'; ctx.font = "20px 'Press Start 2P', monospace";
+    ctx.globalAlpha = Math.min(1, after / 20);
+    ctx.fillStyle = PALETTE.k; ctx.fillText('GAME OVER', 162, 142);
+    ctx.fillStyle = '#d8233c'; ctx.fillText('GAME OVER', 160, 140);
+    // Drips run down from the letters, each at its own pace.
+    [[75, 14], [92, 9], [131, 18], [158, 7], [196, 16], [214, 10], [241, 13]].forEach(([x, length], index) => {
+      const drip = Math.min(length, Math.max(0, after - index * 7) / 5);
+      fillRect(x, 139, 2, drip, '#d8233c'); fillRect(x - 1, 138 + drip, 4, drip > 1 ? 3 : 0, '#d8233c');
+    });
+    ctx.globalAlpha = 1;
+    if (after >= 20 && timer % 60 < 40) {
+      ctx.font = "6px 'Press Start 2P', monospace"; ctx.fillStyle = '#f2c14e';
+      ctx.fillText(hasSaveThisGame ? 'Jump: back to your last save' : 'Jump: return to the title', 160, 172);
+    }
+  }
+  ctx.restore();
 }
 
 function startNewGame() {
@@ -2172,12 +2757,131 @@ function useSink() {
   player.health = getStats().maxHealth;
   saveGame();
   hasSaveThisGame = true;
+  // The game is already saved; now Kith washes up while the song plays.
+  gameState = 'saving'; saveTimer = SAVE_FRAMES; messageTimer = 0;
+  player.vx = 0; player.facing = 1; player.whipTimer = 0;
+  player.x = SINK_COLUMN * TILE_SIZE;   // square in front of the basin, facing the mirror
+}
+
+const SPLASH_FRAMES = 75;                      // one scoop and splash
+const SHAKE_START = 240, SHAKE_FRAMES = 55;     // after three splashes, he shakes the water off
+const SAVE_FRAMES = 325;
+const SPLASH_AT = 35;                          // the frame within each splash when the water hits his face
+let saveTimer = 0;
+
+// A soft patter of water with a few droplets falling back into the basin.
+function playSplash() {
+  playNoise(0.4, 0.6, 1500, 450);
+  if (!audioContext) return;
+  [[0.14, 900], [0.22, 1250], [0.33, 1050]].forEach(([delay, pitch]) => {
+    const drop = audioContext.createOscillator(), volume = audioContext.createGain(), start = audioContext.currentTime + delay;
+    drop.type = 'sine';
+    drop.frequency.setValueAtTime(pitch * 0.7, start); drop.frequency.exponentialRampToValueAtTime(pitch, start + 0.05);
+    volume.gain.setValueAtTime(0.05, start); volume.gain.exponentialRampToValueAtTime(0.001, start + 0.07);
+    drop.connect(volume).connect(audioContext.destination);
+    drop.start(start); drop.stop(start + 0.08);
+  });
+}
+
+function updateSaving() {
+  const elapsed = SAVE_FRAMES - saveTimer;
+  if (elapsed < SPLASH_FRAMES * 3 && elapsed % SPLASH_FRAMES === SPLASH_AT) playSplash();
+  const shaking = elapsed - SHAKE_START;
+  if (shaking >= 0 && shaking < SHAKE_FRAMES && shaking % 9 === 0) playNoise(0.1, 0.18, 2400, 900);   // flicking off water
+  if (--saveTimer > 0) return;
+  gameState = 'play';
   showMessage('You splash your face. Game saved.');
-  playBeep(520, 0.15, 'triangle'); setTimeout(() => playBeep(780, 0.3, 'triangle'), 120);
+}
+
+// Kith, back to the camera: cups water from the basin, brings both hands to his face and splashes.
+function drawSavingKith() {
+  const elapsed = SAVE_FRAMES - saveTimer, isWashing = elapsed < SPLASH_FRAMES * 3;
+  const time = elapsed % SPLASH_FRAMES;
+  // How far his hands are raised: 0 = down in the basin, 1 = at his face.
+  const raise = !isWashing ? 0 : time < 17 ? 0 : time < SPLASH_AT ? (time - 17) / (SPLASH_AT - 17) : time < 57 ? 1 : 1 - (time - 57) / 18;
+  const dip = Math.round(raise * 3);   // he leans in to meet the water
+  const image = backImages[progress.outfit], middle = player.x + 8, feetY = player.y + player.h;
+  const top = feetY - image.height * 2, shoulderY = top + 26 + dip, faceY = top + 14 + dip;
+  const {colors} = OUTFITS[progress.outfit];
+  const sleeve = PALETTE[colors.patch ? 'w' : colors.r || 'c'];
+  const handX = 9 + raise * 3, handY = shoulderY + 13 - (shoulderY + 13 - faceY) * raise;
+  // Arms first, so his back hides whatever is in front of him.
+  for (const side of [-1, 1]) {
+    const shoulder = {x: middle + side * 7, y: shoulderY + 2}, elbow = {x: middle + side * (14 - raise * 0.5), y: shoulderY + 11 - raise * 6};
+    const hand = {x: middle + side * (isWashing ? handX : 10), y: isWashing ? handY : shoulderY + 14};
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = PALETTE.k;
+    ctx.beginPath(); ctx.moveTo(shoulder.x, shoulder.y); ctx.lineTo(elbow.x, elbow.y); ctx.lineTo(hand.x, hand.y); ctx.stroke();
+    ctx.lineWidth = 3; ctx.strokeStyle = sleeve; ctx.stroke();
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+    fillRect(hand.x - 3, hand.y - 4, 6, 7, PALETTE.k); fillRect(hand.x - 2, hand.y - 3, 4, 5, PALETTE.s);
+  }
+  const waist = 17;   // rows above this lean with him; the legs stay put
+  // The head is drawn apart from the shoulders so it can shake from side to side.
+  const NECK = 11, shaking = elapsed - SHAKE_START, isShaking = shaking >= 0 && shaking < SHAKE_FRAMES;
+  const shake = isShaking ? Math.round(Math.sin(shaking * 0.7) * 5 * Math.sin(shaking / SHAKE_FRAMES * Math.PI)) : 0;
+  ctx.drawImage(image, 0, NECK, image.width, waist - NECK, middle - 12, top + NECK * 2 + dip, 24, (waist - NECK) * 2);
+  ctx.drawImage(image, 0, 0, image.width, NECK, middle - 12 + shake, top + dip, 24, NECK * 2);
+  if (isShaking)   // droplets fly off both sides
+    for (let drop = 0; drop < 14; drop++) {
+      const age = (shaking + drop * 4) % 18, side = drop % 2 ? 1 : -1;
+      fillRect(middle + side * (10 + age * (1 + drop % 3 * 0.35)), top + 6 + drop % 5 * 4 - age * 0.9 + age * age * 0.07, 2, 2, drop % 4 < 2 ? '#cfeef5' : '#7ec8d8');
+    }
+  ctx.drawImage(image, 0, waist, image.width, image.height - waist, middle - 12, top + waist * 2, 24, (image.height - waist) * 2);
+
+  // Water: ripples in the basin while he scoops, then a spray round his head.
+  const basinY = feetY - 30;
+  if (isWashing && time < 20) for (const side of [-1, 1]) fillRect(middle + side * (10 + time % 8) - 2, basinY - 2, 4, 1, '#cfeef5');
+  if (isWashing && raise > 0 && time < SPLASH_AT)      // drips running off his cupped hands
+    for (const side of [-1, 1]) fillRect(middle + side * handX, handY + 4 + time % 5 * 2, 2, 3, '#7ec8d8');
+  if (isWashing && time >= SPLASH_AT && time < SPLASH_AT + 26) {
+    const age = time - SPLASH_AT;
+    for (let drop = 0; drop < 20; drop++) {
+      const side = drop % 2 ? 1 : -1, speed = 0.25 + (drop % 5) * 0.16;
+      const x = middle + side * (9 + age * speed * 1.4), y = faceY - 2 - age * (0.5 + (drop % 3) * 0.5) + age * age * 0.07 + (drop % 4) * 2;
+      fillRect(x, y, drop % 3 ? 2 : 3, drop % 3 ? 2 : 3, drop % 4 < 2 ? '#cfeef5' : '#7ec8d8');
+    }
+  }
+  if (!isWashing)   // the last drops fall from his hands
+    for (const side of [-1, 1]) fillRect(middle + side * 10, shoulderY + 16 + (elapsed - SPLASH_FRAMES * 3 + side * 7 + 14) % 18, 2, 3, '#7ec8d8');
+}
+
+// While he washes, the restroom dims and a soft shaft of light falls on the sink.
+function drawSaveLighting(cameraX, cameraY) {
+  const elapsed = SAVE_FRAMES - saveTimer;
+  const strength = Math.max(0, Math.min(1, elapsed / 30, saveTimer / 30));   // fades in, then out
+  const x = SINK_COLUMN * TILE_SIZE + 8 - cameraX, floorY = 21 * TILE_SIZE - cameraY;
+  const breathe = Math.sin(frameCount / 18) * 0.5 + 0.5;
+  const dark = ctx.createRadialGradient(x, floorY - 40, 30, x, floorY - 40, 190);
+  dark.addColorStop(0, 'rgba(10,6,28,0)');
+  dark.addColorStop(0.45, 'rgba(10,6,28,' + 0.45 * strength + ')');
+  dark.addColorStop(1, 'rgba(10,6,28,' + 0.8 * strength + ')');
+  ctx.fillStyle = dark; ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';   // light adds to what is there
+  const beam = ctx.createLinearGradient(0, 0, 0, floorY);
+  beam.addColorStop(0, 'rgba(120,200,255,' + (0.2 + breathe * 0.06) * strength + ')');
+  beam.addColorStop(1, 'rgba(120,200,255,' + 0.05 * strength + ')');
+  ctx.fillStyle = beam;
+  ctx.beginPath(); ctx.moveTo(x - 10, 0); ctx.lineTo(x + 10, 0); ctx.lineTo(x + 44, floorY); ctx.lineTo(x - 44, floorY); ctx.fill();
+  // The mirror glows, brighter for a moment with each splash.
+  const time = elapsed % SPLASH_FRAMES;
+  const flash = elapsed < SPLASH_FRAMES * 3 && time >= SPLASH_AT ? Math.max(0, 1 - (time - SPLASH_AT) / 20) : 0;
+  const glow = ctx.createRadialGradient(x, floorY - 68, 4, x, floorY - 68, 46);
+  glow.addColorStop(0, 'rgba(170,230,255,' + (0.1 + breathe * 0.08 + flash * 0.2) * strength + ')');
+  glow.addColorStop(1, 'rgba(170,230,255,0)');
+  ctx.fillStyle = glow; ctx.fillRect(x - 46, floorY - 114, 92, 92);
+  // Slow motes of light rising through the beam
+  for (let mote = 0; mote < 12; mote++) {
+    const rise = (elapsed * 0.5 + mote * 23) % 110;
+    fillRect(x + Math.sin(mote * 2.4 + elapsed / 40) * (10 + mote * 2.5), floorY - rise, 2, 2, 'rgba(220,245,255,' + 0.7 * strength * (1 - rise / 110) + ')');
+  }
+  ctx.restore();
 }
 
 // ---------- School map ----------
 // area: [column, row], placed the way the doors and stairs actually point. Row 0 is the top floor.
+// Where each area sits on the map, as [column, row]. Rooms you can walk between are always side by side
+// (left/right for doors) or stacked (stairs and gaps), so the map can show a doorway between them.
 const MAP_ROOMS = {
   45: [0, 0], 46: [1, 0],
   16: [0, 1], 15: [1, 1], 17: [2, 1], 41: [3, 1], 18: [4, 1], 19: [5, 1], 20: [6, 1],
@@ -2185,13 +2889,27 @@ const MAP_ROOMS = {
   2: [3, 3], 37: [4, 3], 3: [5, 3], 7: [6, 3], 39: [7, 3], 22: [8, 3], 28: [9, 3],
   0: [2, 4], 1: [3, 4], 21: [4, 4], 36: [6, 4], 35: [7, 4], 29: [9, 4], 42: [10, 4], 23: [11, 4], 24: [12, 4], 30: [13, 4], 31: [14, 4],
   34: [7, 5], 44: [8, 5], 27: [9, 5], 33: [10, 5], 26: [11, 5], 25: [12, 5], 43: [13, 5], 32: [14, 5],
-  49: [12, 6], 48: [13, 6], 47: [14, 6]
+  47: [14, 6], 48: [15, 6], 49: [16, 6],
+  50: [9, 6]
 };
 // The game remembers something about every room entered (and saves it), so that doubles as the visit list.
 const hasVisited = area => Boolean(savedAreas[area]);
 
+// Every pair of areas with a way between them, worked out from the doors, stairs and gaps.
+function mapLinks() {
+  const links = [[0, 1], [1, 2]];   // the school entrance and the art wing's ceiling gap are not doors
+  for (const [number, area] of Object.entries(AREAS)) {
+    const targets = (area.doors || []).map(door => door.to)
+      .concat(area.stairsUp ?? [], area.stairsDown?.to ?? [], area.dropsTo ?? [], area.climbsTo?.area ?? []);
+    for (const target of targets) links.push([Number(number), target]);
+  }
+  return links.filter(([from, to]) => MAP_ROOMS[from] && MAP_ROOMS[to]);
+}
+
+// A castle-style map: rooms are blocks walled off from each other, with a gap in the wall wherever you can pass.
 function drawMap() {
-  const boxX = column => 12 + column * 20, boxY = row => 28 + row * 18;
+  const ROOM_WIDTH = 18, ROOM_HEIGHT = 16, DOORWAY = 6;
+  const boxX = column => 7 + column * ROOM_WIDTH, boxY = row => 31 + row * ROOM_HEIGHT;
   const label = (words, x, y, color, size, align = 'center') => {
     ctx.font = size + "px 'Press Start 2P', monospace"; ctx.textAlign = align; ctx.fillStyle = color; ctx.fillText(words, x, y);
   };
@@ -2199,15 +2917,29 @@ function drawMap() {
   const explored = Object.keys(MAP_ROOMS).filter(hasVisited).length;
   label('SCHOOL MAP', 8, 15, '#ff8a2c', 9, 'left');
   label('Explored ' + explored + '/' + Object.keys(MAP_ROOMS).length, 312, 14, '#f2c14e', 6, 'right');
+  const isBlinking = frameCount % 40 < 26;
+  const roomColor = area => Number(area) === currentArea && isBlinking ? '#f2c14e'
+    : !hasVisited(area) ? '#2e2a40' : BATHROOMS[area] ? '#d8233c' : '#2f4a78';
+  const wallColor = area => hasVisited(area) ? '#f4f0e6' : '#6e7288';
   for (const [area, [column, row]] of Object.entries(MAP_ROOMS)) {
-    const x = boxX(column), y = boxY(row), isSeen = hasVisited(area), isHere = Number(area) === currentArea;
-    fillRect(x, y, 15, 13, isHere && frameCount % 40 < 26 ? '#f2c14e' : isSeen ? '#4fd0e0' : '#565a6e');
-    fillRect(x + 1, y + 1, 13, 11, isSeen ? '#2f4a78' : '#1a1026');
-    if (isHere && frameCount % 40 < 26) fillRect(x + 5, y + 4, 5, 5, '#f2c14e');
-    if (isSeen && BATHROOMS[area]) fillRect(x + 10, y + 2, 3, 4, '#d8233c');
+    const x = boxX(column), y = boxY(row);
+    fillRect(x, y, ROOM_WIDTH, ROOM_HEIGHT, wallColor(area));
+    fillRect(x + 1, y + 1, ROOM_WIDTH - 2, ROOM_HEIGHT - 2, roomColor(area));
+  }
+  // Open the two walls between linked rooms, each half in its own room's color.
+  for (const [from, to] of mapLinks()) {
+    const [first, second] = [from, to].sort((a, b) => MAP_ROOMS[a][0] - MAP_ROOMS[b][0] || MAP_ROOMS[a][1] - MAP_ROOMS[b][1]);
+    const [column, row] = MAP_ROOMS[second];
+    if (MAP_ROOMS[first][0] !== column) {   // side by side
+      const x = boxX(column), y = boxY(row) + (ROOM_HEIGHT - DOORWAY) / 2;
+      fillRect(x - 1, y, 1, DOORWAY, roomColor(first)); fillRect(x, y, 1, DOORWAY, roomColor(second));
+    } else {                                // one above the other
+      const x = boxX(column) + (ROOM_WIDTH - DOORWAY) / 2, y = boxY(row);
+      fillRect(x, y - 1, DOORWAY, 1, roomColor(first)); fillRect(x, y, DOORWAY, 1, roomColor(second));
+    }
   }
   const key = (x, fill, words) => { fillRect(x, 157, 8, 6, fill); label(words, x + 11, 163, '#c9c4d8', 4.5, 'left'); };
-  key(8, '#2f4a78', 'Visited'); key(62, '#565a6e', 'Not visited'); key(132, '#f2c14e', 'You are here'); key(208, '#d8233c', 'Save sink');
+  key(8, '#2f4a78', 'Visited'); key(62, '#2e2a40', 'Not visited'); key(132, '#f2c14e', 'You are here'); key(208, '#d8233c', 'Save room');
   label('N or tap: close', 160, 174, '#f2c14e', 5);
 }
 
@@ -2273,10 +3005,13 @@ function update() {
   frameCount++;
   if (messageTimer) messageTimer--;
   if (gameState === 'choose') updateChooseScreen();
+  else if (gameState === 'dead') updateDeath();
+  else if (gameState === 'entering') updateEntering();
   else if (gameState === 'map') { if (justPressed.map || justPressed.menu || justPressed.start) closeMap(); }
   else if (gameState === 'menu') updateMenu();
   else if (gameState === 'shop') updateShop();
   else if (gameState === 'talk') updateTalk();
+  else if (gameState === 'saving') updateSaving();
   else if (gameState === 'play' && justPressed.whip && nearbyNpc()) {
     talkingTo = nearbyNpc();
     if (talkingTo.isMerchant) { gameState = 'shop'; shopRow = 0; messageTimer = 0; playBeep(600); }
@@ -2287,7 +3022,7 @@ function update() {
     }
   }
   else if (gameState === 'play' && justPressed.whip && isAtSink()) useSink();
-  else if (gameState === 'play' && justPressed.menu) { gameState = 'menu'; menuTab = 0; menuRow = 0; }
+  else if (gameState === 'play' && justPressed.menu) { gameState = 'menu'; openMenuTab(0); messageTimer = 0; }
   else if (gameState === 'play' && justPressed.map) openMap();
   else if (gameState !== 'play') {
     if (justPressed.start || justPressed.jump) openChooseScreen();   // from the title or win screen
@@ -2296,7 +3031,7 @@ function update() {
     updateDoor(); updateExitDoors(); updatePennyShots(); updateBoomerang(); updateZombies(); updateTeacher(); updateBoss(); updatePaint(); updateProgress();
     for (const number of damageNumbers) { number.y -= 0.5; number.timer--; }
     damageNumbers = damageNumbers.filter(number => number.timer > 0); updateCamera();
-    updateShards(); updateBullies(); updateGreeting(); updateWalkers(); updateDrag();
+    updateShards(); updateMolotovs(); updateBullies(); updateGreeting(); updateWalkers(); updateDrag();
   }
   updateMusic();
   justPressed = {};
@@ -2544,6 +3279,10 @@ function drawItems() {
     fillRect(drop.x - 2, drop.y + 2, 3, 6, sleeve); fillRect(drop.x + 9, drop.y + 2, 3, 6, sleeve);   // sleeves
     fillRect(drop.x + 3, drop.y + 2, 4, 2, PALETTE.k);                                      // collar
   }
+  if (cape) {   // folded over a little stand, with a glint so it catches the eye
+    drawAbility('cape', cape.x, cape.y);
+    if (frameCount % 40 < 20) { fillRect(cape.x + 11, cape.y - 5, 2, 6, '#fff0a8'); fillRect(cape.x + 9, cape.y - 3, 6, 2, '#fff0a8'); }
+  }
   for (const drop of ankhDrops) {
     const x = Math.floor(drop.x), y = Math.floor(drop.y);
     if (drop.item) { drawSecondary(drop.item, x, y); continue; }
@@ -2553,7 +3292,8 @@ function drawItems() {
     fillRect(x + 1, y + 1, 12, 7, '#8fc26a');
     fillRect(x + 5, y + 2, 4, 5, '#2f6b3a');
   }
-  if (boomerang) drawRulerCross(boomerang.x + 7, boomerang.y + 7, frameCount * 0.45);
+  if (boomerang) drawRulerCross(boomerang.x + boomerang.w / 2, boomerang.y + boomerang.h / 2, frameCount * 0.45, RULER_SIZE);
+  drawMolotovs();
   for (const shot of pennyShots) { fillRect(shot.x, shot.y, 4, 4, '#c8702e'); fillRect(shot.x - shot.vx * 2, shot.y + 1 - shot.vy * 2, 4, 2, '#f2c14e'); }
 }
 
@@ -2685,7 +3425,7 @@ function drawRiff() {
   for (const side of [-7, 3]) fillRect(x + side - beat / 2, y - 23 - beat / 2, 4 + beat, 4 + beat, '#f4f0e6');
 }
 
-Object.assign(PALETTE, {q:'#d96a1c', j:'#ffa23c'});   // panther orange and its sheen
+Object.assign(PALETTE, {q:'#ff7b00', j:'#ffae1a'});   // panther orange and its sheen
 const PANTHER_IMAGES = [
   ['...................qq.qq', 'qq................qqqqqqq', 'q.q...............qqqyqqy', 'q......jjjjjjjjjjqqqqqqqq', 'qq...jjqqqqqqqqqqqqqqqrr.',
    '.qqqqqqqqqqqqqqqqqqqqq...', '....qqqqqqqqqqqqqqqq.....', '...qqq.qq.......qq.qq....', '..qq....qq.....qq...qq...', '.qq......qq...qq.....qq..'],
@@ -2696,7 +3436,7 @@ const PANTHER_IMAGES = [
 ].map(rows => makeSprite(rows));
 
 function drawPanther(panther) {
-  const image = PANTHER_IMAGES[panther.crouchTimer ? 2 : !panther.onGround ? 0 : Math.floor(frameCount / 10) % 2];
+  const image = PANTHER_IMAGES[!panther.onGround ? 0 : Math.floor(frameCount / 6) % 2];
   ctx.save();
   ctx.translate(Math.floor(panther.x + panther.w / 2), Math.floor(panther.y + panther.h));
   ctx.scale(panther.facing * 1.8, 2.3);
@@ -2706,9 +3446,9 @@ function drawPanther(panther) {
 
 // About 14 by 14 pixels, with x, y at the top left.
 // Two wooden rulers lashed together in a cross, centred on x, y.
-function drawRulerCross(x, y, angle) {
+function drawRulerCross(x, y, angle, size = 1) {
   ctx.save();
-  ctx.translate(x, y); ctx.rotate(angle);
+  ctx.translate(x, y); ctx.rotate(angle); ctx.scale(size, size);
   fillRect(-10, -3, 20, 6, PALETTE.k); fillRect(-3, -8, 6, 18, PALETTE.k);
   fillRect(-9, -2, 18, 4, '#e8c46a'); fillRect(-2, -7, 4, 16, '#e8c46a');
   for (let mark = -7; mark < 9; mark += 3) { fillRect(mark, -2, 1, 2, '#6b3a22'); fillRect(-2, mark + 1, 2, 1, '#6b3a22'); }
@@ -2731,9 +3471,11 @@ function useItem(id) {
   if (!id || !itemCount(id)) return;
   if (id === 'potion') {
     const maximum = getStats().maxHealth;
-    if (player.health >= maximum) { showMessage('Your health is already full.'); gameState = 'play'; return; }
+    // Kith stays in the inventory, where the message and his health bar show what happened.
+    if (player.health >= maximum) { showMessage('Health is full. Potion saved.'); playBeep(200, 0.15); return; }
+    const before = player.health;
     player.health = Math.min(maximum, player.health + Math.ceil(maximum / 2));
-    changeItemCount(id, -1); gameState = 'play'; showMessage('Gulp. You feel better.'); playBeep(700, 0.3, 'triangle');
+    changeItemCount(id, -1); showMessage('Gulp. Healed ' + (player.health - before) + ' HP.'); playBeep(700, 0.3, 'triangle');
   } else {
     gameState = 'play';
     if (currentArea === SHOP_AREA) { showMessage("You're already at the shop."); return; }
@@ -2749,6 +3491,12 @@ function useItem(id) {
 }
 
 function drawSecondary(id, x, y) {
+  if (id === 'molotov') {   // a green bottle marked with a cross, its rag alight
+    fillRect(x + 2, y + 3, 9, 12, PALETTE.k); fillRect(x + 3, y + 4, 7, 10, '#3f7a4a');
+    fillRect(x + 6, y + 6, 1, 6, '#f4f0e6'); fillRect(x + 4, y + 8, 5, 1, '#f4f0e6');
+    fillRect(x + 4, y, 5, 4, '#f4f0e6'); fillRect(x + 5, y - 4 + frameCount % 8 / 4, 3, 4, '#8fe0ff');
+    return;
+  }
   if (id === 'rulers') { drawRulerCross(x + 7, y + 7, 0); return; }
   if (id === 'pennies') {   // a small stack of coins
     for (const [dx, dy] of [[0, 8], [5, 5], [1, 1]]) {
@@ -2841,7 +3589,6 @@ const ROOM_PROPS = {
     box(520, 48, 4, 30, '#f4f0e6'); box(530, 48, 4, 30, '#f4f0e6');
   },
   computers() {
-    sign('COMPUTER LAB', 320, FLOOR_Y - 130);
     for (let x = 110; x <= 500; x += 56) {
       drawDesk(x); box(x + 6, 44, 24, 20, '#c9c4d8'); box(x + 8, 42, 20, 15, PALETTE.k);
       box(x + 16, 24, 4, 4, '#8a90a8');
@@ -2851,7 +3598,6 @@ const ROOM_PROPS = {
     }
   },
   lounge() {
-    sign("TEACHERS' LOUNGE", 320, FLOOR_Y - 130);
     box(130, 34, 96, 18, '#7a2f3a'); box(124, 24, 108, 24, '#a32438'); box(130, 20, 46, 4, '#c94a5a'); box(180, 20, 46, 4, '#c94a5a');   // sofa
     drawDesk(280); box(286, 28, 7, 8, '#f4f0e6'); box(300, 26, 7, 6, '#4fd0e0');                                                      // table and mugs
     box(380, 26, 80, 26, '#6b3a22'); box(394, 50, 24, 24, PALETTE.k); box(399, 36, 14, 10, '#6b3a22'); box(412, 46, 3, 3, '#ff3b3b');   // coffee machine
@@ -2859,7 +3605,6 @@ const ROOM_PROPS = {
     box(250, 100, 44, 34, '#c98a4b'); for (let note = 0; note < 4; note++) box(254 + note % 2 * 20, 96 - Math.floor(note / 2) * 14, 14, 10, note % 3 ? '#f4f0e6' : '#f2c14e');
   },
   nurse() {
-    sign("NURSE'S OFFICE", 320, FLOOR_Y - 130, '#2b2838');
     for (const x of [140, 260]) {   // cots with curtains
       box(x, 16, 80, 8, '#f4f0e6'); box(x + 2, 24, 18, 8, '#c9d4ea'); box(x + 4, 8, 4, 8, '#565a6e'); box(x + 72, 8, 4, 8, '#565a6e');
       box(x + 84, 100, 3, 100, '#8a90a8');
@@ -2867,6 +3612,19 @@ const ROOM_PROPS = {
     }
     box(420, 108, 54, 54, '#f4f0e6'); box(442, 100, 10, 38, '#d8344a'); box(428, 86, 38, 10, '#d8344a');   // first aid cabinet
     drawDesk(500); box(506, 34, 14, 14, '#c9c4d8');
+  },
+  dressing() {
+    for (let x = 90; x < 560; x += 120) {   // make-up mirrors ringed with bulbs
+      box(x, 70, 56, 52, '#8a5030'); box(x + 4, 66, 48, 44, '#a9c8d8'); box(x + 10, 62, 6, 30, '#d8ecf4');
+      for (let bulb = 0; bulb < 56; bulb += 11) { box(x + bulb, 76, 5, 5, '#fff0a8'); box(x + bulb, 20, 5, 5, '#fff0a8'); }
+      box(x - 6, 18, 68, 5, '#c98a4b'); box(x, 13, 5, 13, '#6b3a22'); box(x + 51, 13, 5, 13, '#6b3a22');   // counter
+    }
+    box(580, 74, 150, 3, '#c9c4d8');   // costume rack
+    ['#a32438', '#3656a8', '#f2c14e', '#2f6b3a', '#7a4aa0', '#f4f0e6', '#a32438'].forEach((color, index) => {
+      const x = 586 + index * 20;
+      box(x + 6, 72, 2, 6, '#8a90a8'); box(x + 2, 66, 11, 6, color); box(x, 60, 15, 40, color);
+    });
+    box(578, 75, 3, 75, '#c9c4d8'); box(730, 75, 3, 75, '#c9c4d8');
   },
   auditorium() {
     // Rows of seats painted up both the back wall and the raked side, higher the farther right they go.
@@ -2891,7 +3649,6 @@ const ROOM_PROPS = {
       box(x - 7, 176, 14, 12, PALETTE.k); box(x - 5, 166, 10, 3, 'rgb(' + color + ')');   // the lamp itself
     });
     for (let x = 62; x < 280; x += 24) { box(x, 17, 8, 5, PALETTE.k); box(x + 2, 17, 4, 2, '#fff0a8'); }   // footlights
-    sign('AUDITORIUM', 400, FLOOR_Y - 250);
     for (let x = 300; x < 750; x += 28) { box(x, 24, 20, 16, '#7a2f3a'); box(x + 2, 10, 16, 4, '#a32438'); box(x + 4, 6, 3, 6, PALETTE.k); }   // front row
     // Seats on the platforms that can be climbed.
     for (const [first, last, row] of AREAS[currentArea].platforms.slice(1))
@@ -2909,7 +3666,6 @@ const ROOM_PROPS = {
       if (isSaveSink && frameCount % 40 < 30) box(sinkX - 1, 29 - (frameCount % 40) / 5, 3, 4, '#4fd0e0');                                                  // dripping water
     }
     sign(isAtSink() ? 'J: SAVE' : 'SAVE', SINK_COLUMN * TILE_SIZE + 8, FLOOR_Y - 112);
-    sign('RESTROOM', SINK_COLUMN * TILE_SIZE + 8, FLOOR_Y - 140);
   },
   attic() {
     for (let x = 40; x < 760; x += 96) { box(x, 290, 10, 290, '#6b4a30'); box(x - 30, 190, 70, 6, '#6b4a30'); }   // posts and rafters
@@ -2923,10 +3679,8 @@ const ROOM_PROPS = {
     for (const x of [430, 450]) { box(x, 60, 3, 60, '#8a90a8'); box(x - 6, 72, 15, 14, '#4f9a52'); }   // old props
     box(500, 30, 40, 30, '#3656a8'); box(500, 34, 40, 4, '#243a72'); box(516, 22, 8, 7, '#f2c14e');     // trunk
     box(236, 130, 34, 34, '#1a1026'); box(240, 126, 26, 26, '#565a9e'); box(252, 126, 2, 26, '#1a1026');  // small window
-    sign('STORAGE', 190, FLOOR_Y - 130);
   },
   principal() {
-    sign("PRINCIPAL", 240, FLOOR_Y - 130);
     box(214, 100, 44, 52, '#c98a4b'); box(218, 96, 36, 44, '#32305c'); box(229, 88, 14, 14, '#f0b58a'); box(225, 74, 22, 18, '#565a6e');   // portrait
     box(228, 42, 26, 42, '#4a1f2a');                                                                                                    // tall chair
     box(196, 26, 92, 26, '#6b3a22'); box(192, 30, 100, 5, '#c98a4b'); box(222, 20, 40, 9, '#f2c14e');                                    // desk
@@ -2967,27 +3721,31 @@ function drawStitched() {
   const isWindingUp = boss.state === 'swoop' && boss.timer > CHARGE_RUN;
   const isRunning = boss.state === 'swoop' && !isWindingUp;
   const shudder = isWindingUp ? (frameCount % 4 < 2 ? -3 : 3) : 0;
-  const hipX = centre - facing * 8 + shudder, hipY = feet - 24;
-  // Steve trails behind on his side, flopping with each step.
-  const flop = Math.sin(frameCount / (isRunning ? 2.5 : 7)) * (isRunning ? 0.3 : 0.16);
-  ctx.save();
-  ctx.translate(hipX, hipY);
-  ctx.scale(facing, 1);
-  ctx.rotate(-1.42 + flop);
-  const steve = NPC_IMAGES.steve;
-  ctx.drawImage(steve, -steve.width * 0.9, -steve.height * 1.7, steve.width * 1.8, steve.height * 1.7);
-  ctx.restore();
+  const hipX = centre - facing * 10 + shudder, hipY = feet - 22;
+  // Steve is sewn on by the hip: his top half flops out behind and his legs drag underneath.
+  const flop = Math.sin(frameCount / (isRunning ? 2.5 : 7)) * (isRunning ? 0.22 : 0.12);
+  const steve = NPC_IMAGES.steve, width = steve.width * 1.8, height = steve.height * 1.7;
+  const waist = Math.round(steve.height * 0.68);   // rows of his art above the hip
+  const upper = waist * 1.7, lower = (height - upper) * 1.5;   // legs stretched so they drag
+  for (const [angle, from, rows, top, size] of [[0.75 + flop, waist, steve.height - waist, 0, lower], [-1.72 + flop, 0, waist, -upper, upper]]) {
+    ctx.save();
+    ctx.translate(hipX, hipY);
+    ctx.scale(facing, 1);
+    ctx.rotate(angle);
+    ctx.drawImage(steve, 0, from, steve.width, rows, -width / 2, top, width, size);
+    ctx.restore();
+  }
   // Chad, listing forward under the weight.
   const pose = boss.state === 'transforming' ? 0 : WALK_CYCLE[Math.floor(frameCount / (isRunning ? 4 : 10)) % WALK_CYCLE.length];
   ctx.save();
   ctx.translate(centre + shudder, feet);
   ctx.scale(facing * 2.2, 3.4);
   ctx.rotate(isRunning ? 0.14 : 0.05);
-  drawStepping(getChadFrames()[pose], -8, -22, pose !== 0);
+  drawStepping(getChadFrames()[pose], -8, -getChadFrames()[pose].height, pose !== 0);   // feet on the floor
   ctx.restore();
   // The crude seam: a puckered strip criss-crossed with black thread.
-  for (let stitch = 0; stitch < 5; stitch++) {
-    const x = hipX - facing * 2 + (stitch % 2) * 3 - 2, y = hipY - 22 + stitch * 7;
+  for (let stitch = 0; stitch < 3; stitch++) {
+    const x = hipX + (stitch % 2) * 3 - 2, y = hipY - 9 + stitch * 6;
     fillRect(x - 1, y, 6, 7, '#c9825f');
     ctx.strokeStyle = PALETTE.k; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x - 5, y); ctx.lineTo(x + 9, y + 6); ctx.moveTo(x + 9, y); ctx.lineTo(x - 5, y + 6); ctx.stroke();
@@ -3008,6 +3766,17 @@ function drawBoss() {
   if (boss.kind === 'artist') drawSnakeHair(Math.floor(boss.x + boss.w / 2), Math.floor(boss.y + boss.h / 2 - height / 2) + 5);
 }
 
+// Drawn in Kith's own sprite space, before him, so it hangs from his shoulders.
+function drawGlideCape() {
+  const flap = Math.sin(frameCount / 4) * 1.5;
+  const shape = (color, inset) => {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(1, 7 + inset); ctx.lineTo(-13 + inset * 2, 5 + flap + inset); ctx.lineTo(-15 + inset * 2, 13 + flap);
+    ctx.lineTo(-9, 12 - flap); ctx.lineTo(-7, 19 - inset); ctx.lineTo(0, 15 - inset); ctx.fill();
+  };
+  shape(PALETTE.k, 0); shape('#a32438', 1);
+}
+
 function drawCharacters() {
   drawBoss();
   drawFleas();
@@ -3017,8 +3786,11 @@ function drawCharacters() {
       if (zombie.hurtTimer) { zombie.hurtTimer--; fillRect(zombie.x, zombie.y + zombie.h - 8, 24, 8, '#8fc26a'); }
     } else if (zombie.hurtTimer % 4 >= 2) continue;   // flicker when hurt
     else if (zombie.isPanther) drawPanther(zombie);
-    else
-      drawSprite(zombieImage(zombie, Math.floor(frameCount / 16) % 2), zombie.x, zombie.y, zombie.facing, zombie.h, Math.floor(frameCount / 16) % 2 === 1);
+    else {
+      const pose = Math.abs(zombie.vx) > 0.1 ? walkPose(10) : 0;   // zombies shuffle slower than Kith runs
+      drawSprite(zombieImage(zombie, pose), zombie.x, zombie.y, zombie.facing, zombie.h, pose !== 0);
+      if (zombie.kind === 'janitor') drawMop(zombie);
+    }
   }
   // Fading copies trail behind a dash.
   if (player.dashTimer) {
@@ -3034,6 +3806,7 @@ function drawCharacters() {
     ctx.restore();
   }
   if (player.riffTimer) drawRiff();
+  else if (gameState === 'saving') drawSavingKith();
   else if (player.invincibleTimer % 8 < 4) {
     let frame = 0;
     if (!player.onGround) frame = 2;
@@ -3042,17 +3815,44 @@ function drawCharacters() {
     ctx.save();
     ctx.translate(Math.floor(player.x) + 8, Math.floor(player.y));
     ctx.scale(player.facing * 1.5, 2);
+    if (player.isGliding) drawGlideCape();
     drawStepping(outfitFrames[progress.outfit][frame], -8, -5, player.onGround && frame !== 0);
     ctx.restore();
   }
   if (player.whipTimer) drawSwing();
 }
 
+// Black braided leather: a thick black cord with slanted highlights along it, so it shows on dark walls too.
+// Call after building the path; it strokes whatever path is current.
+function strokeBraid(width) {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#8a849c'; ctx.lineWidth = width + 1; ctx.stroke();      // thin pale edge
+  ctx.strokeStyle = '#17131f'; ctx.lineWidth = width; ctx.stroke();          // the leather
+  ctx.lineCap = 'butt';
+  ctx.setLineDash([1.5, 2.5]); ctx.strokeStyle = '#565a6e'; ctx.lineWidth = width - 1; ctx.stroke();   // the plait
+  ctx.setLineDash([]);
+}
+
+// The little red string (the "cracker") on the end of the bull whip.
+function drawCracker(x, y, facing) {
+  ctx.strokeStyle = '#e8243c'; ctx.lineWidth = 1;
+  for (const droop of [-3, 1, 4]) {
+    ctx.beginPath(); ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + facing * 4, y + droop * 0.4, x + facing * 8, y + droop + Math.sin(frameCount / 4 + droop));
+    ctx.stroke();
+  }
+}
+
 // Draws a weapon icon with its handle at (x, y), pointing along the given angle.
 function drawWeapon(id, x, y, angle, facing = 1, size = 1) {
   ctx.save();
   ctx.translate(x, y); ctx.scale(facing * size, size); ctx.rotate(angle);
-  if (WEAPONS[id].isWhip) {
+  if (id === 'bullwhip') {
+    ctx.beginPath(); ctx.moveTo(4, 0); ctx.bezierCurveTo(10, -10, 18, -6, 14, 1); ctx.bezierCurveTo(12, 5, 16, 6, 19, 2);
+    strokeBraid(2.5);
+    fillRect(-2, -2, 7, 4, '#17131f'); fillRect(-2, -2, 1, 4, '#8a849c'); fillRect(4, -2, 1, 4, '#8a849c');   // stiff handle
+    drawCracker(19, 2, 1);
+  } else if (WEAPONS[id].isWhip) {
     ctx.strokeStyle = WEAPONS[id].color; ctx.lineWidth = id === 'cord' ? 2 : 1.5;
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(8, -8, 16, 0); ctx.stroke();
     if (id === 'cord') { fillRect(14, -3, 6, 6, '#e0602c'); fillRect(20, -2, 3, 1, '#c9c4d8'); fillRect(20, 1, 3, 1, '#c9c4d8'); }   // plug
@@ -3091,7 +3891,7 @@ function drawWeapon(id, x, y, angle, facing = 1, size = 1) {
     fillRect(0, -1, 6, 3, '#6b3a22');   // grip
     if (id === 'sword') { fillRect(5, -4, 2, 9, '#f2c14e'); fillRect(7, -2, 17, 5, WEAPONS.sword.color); }
     else {
-      fillRect(6, -2, 8, 4, WEAPONS.bat.color); fillRect(14, -3, 10, 6, WEAPONS.bat.color);
+      fillRect(6, -1, 8, 3, WEAPONS.bat.color); fillRect(14, -2, 10, 4, WEAPONS.bat.color);
       if (id === 'nailbat')   // nails driven through the barrel, poking out both sides
         for (const [nail, tilt] of [[15, 0], [18, 0.6], [22, -0.6]]) {
           ctx.save(); ctx.translate(nail, 0); ctx.rotate(tilt);
@@ -3103,10 +3903,40 @@ function drawWeapon(id, x, y, angle, facing = 1, size = 1) {
   ctx.restore();
 }
 
+const SIDE_SWINGS = ['bat', 'nailbat'];
+// The areas a swing can hurt: one box straight ahead, or a diagonal chain of small ones when a whip aims up.
+function attackBoxes(weapon) {
+  if (!player.isAimingUp)
+    return [{x: player.facing > 0 ? player.x + player.w : player.x - weapon.reach, y: player.y + 8, w: weapon.reach, h: 24}];
+  const handX = player.x + 8 + player.facing * 5, handY = player.y + 24, boxes = [];
+  for (let distance = 10; distance <= weapon.reach; distance += 10)
+    boxes.push({x: handX + player.facing * distance * 0.71 - 9, y: handY - distance * 0.71 - 9, w: 18, h: 18});
+  return boxes;
+}
+
+// A level swing seen from the side: the bat starts behind him, comes round past us and ends in front.
+// theta is its direction on the ground, from PI (behind) to 0 (ahead). It looks shorter as it points at us.
+function drawSideSwing(progress, handX, handY) {
+  const sweep = Math.max(0, Math.min(1, (progress - 0.15) / 0.5)), theta = Math.PI * (1 - sweep);
+  const across = Math.cos(theta), toward = Math.sin(theta) * 0.3;   // "toward" drops it slightly on screen
+  ctx.save();
+  ctx.translate(handX, handY);
+  ctx.scale(player.facing, 1);
+  if (sweep > 0.1 && progress < 0.8) {   // a flat streak along the path of the barrel
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, 0, 44, 13, 0, Math.max(theta, 0.05), Math.min(theta + 1.4, Math.PI)); ctx.stroke();
+  }
+  ctx.rotate(Math.atan2(toward, across));
+  ctx.scale(Math.max(0.3, Math.hypot(across, toward)), 1);
+  drawWeapon(equippedWeapon, 0, 0, 0, 1, 2);
+  ctx.restore();
+}
+
 function drawSwing() {
-  const weapon = WEAPONS[equippedWeapon];
+  const weapon = currentWeapon();
   const progress = 1 - player.whipTimer / weapon.swingFrames;
   const handX = player.x + 8 + player.facing * 5, handY = player.y + 24;
+  if (SIDE_SWINGS.includes(equippedWeapon)) { drawSideSwing(progress, handX, handY - 2); return; }
   if (!weapon.isWhip) {
     // Swords and bats sweep from overhead down to just below level.
     drawWeapon(equippedWeapon, handX, handY, -1.6 + Math.min(1, progress * 2) * 1.9, player.facing, 2);
@@ -3115,32 +3945,55 @@ function drawSwing() {
   // The rope is flung back, whipped over the top, held out straight, then reeled in.
   // "forward" is measured in the direction Kith faces, so negative is behind him.
   let forward, lift = 0, slack;
+  const fullReach = weapon.reach + 4;   // how far in front of his hand the tip ends up
   if (progress < ROPE_WINDUP) {                 // fling it back
     const t = Math.sin(progress / ROPE_WINDUP * Math.PI / 2);
     forward = -56 * t; lift = 10 * t; slack = -14;
   } else {
     const after = (progress - ROPE_WINDUP) / (1 - ROPE_WINDUP);
     if (after < 0.35) {                         // arc over his head to the front
-      const angle = after / 0.35 * Math.PI, radius = 56 + 20 * after / 0.35;
+      const angle = after / 0.35 * Math.PI, radius = 56 + (fullReach - 56) * after / 0.35;
       forward = -Math.cos(angle) * radius; lift = 10 * (1 - after / 0.35) + Math.sin(angle) * 34; slack = -10;
     } else {                                    // snap out, then pull back
       const reel = Math.max(0, (after - 0.65) / 0.35);
-      forward = 76 * (1 - reel); slack = 12 * reel + 2;
+      forward = fullReach * (1 - reel); slack = 12 * reel + 2;
     }
   }
   // The hand draws back with the rope during the wind-up.
   const gripX = progress < ROPE_WINDUP ? handX - player.facing * 8 : handX;
   const tipX = gripX + player.facing * forward, tipY = handY - lift;
+  ctx.save();
+  if (player.isAimingUp) {   // the whole whip is turned 45 degrees about his hand
+    ctx.translate(handX, handY); ctx.rotate(-player.facing * Math.PI / 4); ctx.translate(-handX, -handY);
+  }
   ctx.strokeStyle = weapon.color; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(gripX, handY);
   ctx.quadraticCurveTo((gripX + tipX) / 2, (handY + tipY) / 2 - slack, tipX, tipY);
-  ctx.stroke();
-  fillRect(tipX - 2, tipY - 2, 5, 4, equippedWeapon === 'cord' ? '#e0602c' : '#d8344a');   // rope handle or plug
+  if (equippedWeapon === 'bullwhip') strokeBraid(3); else ctx.stroke();
+  if (equippedWeapon === 'bullwhip') drawCracker(tipX, tipY, Math.sign(forward) * player.facing || player.facing);
+  else fillRect(tipX - 2, tipY - 2, 5, 4, equippedWeapon === 'cord' ? '#e0602c' : '#d8344a');   // rope handle or plug
   if (equippedWeapon === 'cord') for (const prong of [-2, 1]) fillRect(tipX + (player.facing > 0 ? 3 : -5), tipY + prong, 3, 1, '#c9c4d8');
   // A small crack of light at the moment it reaches full length
-  if (forward === 76) {
+  if (forward === fullReach) {
     const crackX = tipX + player.facing * 5;
     fillRect(crackX, tipY - 6, 2, 3, '#fff0a8'); fillRect(crackX + player.facing * 3, tipY - 1, 4, 2, '#fff0a8'); fillRect(crackX, tipY + 4, 2, 3, '#fff0a8');
+  }
+  ctx.restore();
+}
+
+// Small icons for the abilities tab, about 12 x 10 with (x, y) at the top left.
+function drawAbility(id, x, y) {
+  if (id === 'cape') {
+    fillRect(x + 3, y, 6, 2, '#f2c14e');
+    for (let row = 0; row < 8; row++) fillRect(x + 3 - row / 3, y + 2 + row, 6 + row * 0.7, 1, row % 3 ? '#a32438' : '#d8344a');
+    return;
+  }
+  if (id === 'kicks') {   // a high-top sneaker
+    fillRect(x, y, 6, 8, '#d8344a'); fillRect(x + 5, y + 4, 7, 4, '#d8344a');
+    fillRect(x, y + 8, 12, 2, '#f4f0e6'); fillRect(x + 4, y + 2, 2, 1, '#f4f0e6'); fillRect(x + 5, y + 4, 2, 1, '#f4f0e6');
+  } else {                // a striped sock
+    fillRect(x + 1, y, 6, 8, '#f4f0e6'); fillRect(x + 3, y + 6, 8, 4, '#f4f0e6');
+    fillRect(x + 1, y + 1, 6, 1, '#4fd0e0'); fillRect(x + 1, y + 3, 6, 1, '#4fd0e0'); fillRect(x + 9, y + 6, 2, 4, '#4fd0e0');
   }
 }
 
@@ -3151,11 +4004,25 @@ function drawCharacterWindow() {
   };
   fillRect(0, 0, 320, 180, '#1a1026');
   label('KITH', 8, 14, '#ff8a2c', 10);
-  label('Cash $' + progress.cash, 244, 14, '#8fc26a', 6, 'right');
-  [['Inventory', 54, menuTab !== CONTROLS_TAB], ['Controls', 118, menuTab === CONTROLS_TAB]].forEach(([title, x, isOpen]) => {
-    fillRect(x, 4, 62, 14, isOpen ? '#7a2060' : '#32305c');
-    label(title, x + 31, 14, isOpen ? '#f4f0e6' : '#8a849c', 5, 'center');
+  label('Cash $' + progress.cash, 252, 14, '#8fc26a', 5, 'right');
+  HEADER_TABS.forEach(([title, tab], index) => {
+    const x = HEADER_LEFT + index * HEADER_STEP, isOpen = tab ? menuTab === tab : menuTab < CONTROLS_TAB;
+    fillRect(x, 4, HEADER_WIDTH, 14, isOpen ? '#7a2060' : '#32305c');
+    label(title, x + HEADER_WIDTH / 2, 13.5, isOpen ? '#f4f0e6' : '#8a849c', 4.5, 'center');
   });
+  if (menuTab === OPTIONS_TAB) {
+    OPTIONS.forEach(({name, info}, index) => {
+      const y = 44 + index * 36, isPicked = index === optionRow;
+      fillRect(60, y, 200, 30, isPicked ? '#f2c14e' : '#32305c');
+      fillRect(61, y + 1, 198, 28, '#2a1c42');
+      label(name, 160, y + 13, '#f4f0e6', 7, 'center');
+      const isAsking = isPicked && isConfirmingOption;
+      label(isAsking ? 'Unsaved progress is lost. Again?' : info, 160, y + 23, isAsking ? '#ff7a68' : '#c9c4d8', 4.5, 'center');
+    });
+    if (hasSaveThisGame) label('Your saved game is kept.', 160, 130, '#8fc26a', 5, 'center');
+    label('Up/Down: pick  J: choose  Tab: close', 160, 175, '#f2c14e', 5.5, 'center');
+    return;
+  }
   if (menuTab === CONTROLS_TAB) {
     CONTROLS.forEach(([action, keys], index) => {
       const y = 24 + index * 12.6;
@@ -3174,7 +4041,7 @@ function drawCharacterWindow() {
   // Each stat, with what it does underneath
   [['HP', Math.max(0, player.health) + '/' + stats.maxHealth, 'Damage you can take'],
    ['Strength', stats.strength, '+' + stats.strength + ' per hit dealt'],
-   ['Defense', stats.defense, 'Enemy hits do ' + damageTaken()],
+   ['Defense', stats.defense, 'Zombie hits do ' + damageTaken()],
    ['Luck', stats.luck, Math.round(criticalChance() * 100) + '% crit, ' + Math.round(dropChance() * 100) + '% drop']]
     .forEach(([name, value, effect], index) => {
       const y = 82 + index * 17;
@@ -3186,16 +4053,26 @@ function drawCharacterWindow() {
   label('XP ' + progress.experience + '/' + experienceNeeded(), 8, 163, '#4fd0e0');
   label('Lights broken ' + (progress.lightsBroken || 0), 8, 172, '#c9c4d8', 4.5);
   // Right side: two tabs and their items
-  ['Weapons', 'Clothes', 'Items'].forEach((title, tab) => {
-    fillRect(112 + tab * 67, 22, 65, 15, tab === menuTab ? '#7a2060' : '#32305c');
-    label(title, 144 + tab * 67, 32, tab === menuTab ? '#f4f0e6' : '#8a849c', 6, 'center');
+  ['Weapons', 'Clothes', 'Items', 'Abilities'].forEach((title, tab) => {
+    const x = 112 + tab * ITEM_TAB_WIDTH;
+    fillRect(x, 22, ITEM_TAB_WIDTH - 2, 15, tab === menuTab ? '#7a2060' : '#32305c');
+    label(title, x + ITEM_TAB_WIDTH / 2 - 1, 32, tab === menuTab ? '#f4f0e6' : '#8a849c', 5, 'center');
   });
   const items = tabItems(), first = firstVisibleRow(menuRow, items.length);
   if (first > 0) label('▲', 318, 49, '#f2c14e', 6, 'right');
   if (first + VISIBLE_ROWS < items.length) label('▼', 318, 152, '#f2c14e', 6, 'right');
   if (menuTab === ITEMS_TAB && !items.length) label('No items yet.', 212, 90, '#c9c4d8', 6, 'center');
+  if (menuTab === ABILITIES_TAB && !items.length) label('Nothing found yet.', 212, 90, '#c9c4d8', 6, 'center');
   items.slice(first, first + VISIBLE_ROWS).forEach((id, row) => {
     const y = 40 + row * ROW_HEIGHT;
+    if (menuTab === ABILITIES_TAB) {
+      fillRect(112, y, 200, 18, first + row === menuRow ? '#f2c14e' : '#32305c');
+      fillRect(113, y + 1, 198, 16, '#2a1c42');
+      drawAbility(id, 118, y + 4);
+      label(ABILITIES[id].name, 136, y + 8, '#f4f0e6', 6);
+      label(ABILITIES[id].info, 136, y + 15, '#c9c4d8', 4.5);
+      return;
+    }
     if (menuTab === ITEMS_TAB) {
       fillRect(112, y, 200, 18, first + row === menuRow ? '#f2c14e' : '#32305c');
       fillRect(113, y + 1, 198, 16, '#2a1c42');
@@ -3210,13 +4087,15 @@ function drawCharacterWindow() {
     fillRect(112, y, 200, 18, first + row === menuRow ? '#f2c14e' : '#32305c');      // cursor outline
     fillRect(113, y + 1, 198, 16, '#2a1c42');
     label(item.name, 136, y + 8, '#f4f0e6', 6);
-    const speed = item.swingFrames < 16 ? 'fast' : item.swingFrames < 32 ? 'medium' : 'slow';
+    const speed = menuTab ? '' : SPEEDS[item.speed].name;
     label(menuTab ? item.info : 'Damage ' + (item.damage + stats.strength) + '  ' + speed, 136, y + 15, '#c9c4d8', 4.5);
     if (isEquipped) label('ON', 307, y + 11, '#8fc26a', 6, 'right');
     if (menuTab) fillRect(119, y + 4, 10, 10, PALETTE[item.colors.Q || 'M']);
     else drawWeapon(id, 115, y + 12, -0.5, 1, 0.6);
   });
-  label('Arrows: browse  J: ' + (menuTab === ITEMS_TAB ? 'use' : 'equip') + '  Tab: close', 160, 175, '#f2c14e', 6, 'center');
+  const action = menuTab === ABILITIES_TAB ? '' : '  J: ' + (menuTab === ITEMS_TAB ? 'use' : 'equip');
+  if (messageTimer) { fillRect(110, 166, 210, 13, '#7a2060'); label(message, 215, 175, '#f4f0e6', 5, 'center'); }
+  else label('Arrows: browse' + action + '  Tab: close', 160, 175, '#f2c14e', 6, 'center');
 }
 
 // ---------- Title screen ----------
@@ -3383,7 +4262,7 @@ function drawInterface() {
     ctx.font = "6px 'Press Start 2P', monospace"; ctx.textAlign = 'left'; ctx.fillStyle = '#f4f0e6';
     ctx.fillText(player.ankhs + '/' + ankhCapacity(), 18, 26);
     // Boss health bar
-    if (boss.state === 'hover' || boss.state === 'swoop') { fillRect(95, 25, 130, 7, PALETTE.k); fillRect(96, 26, Math.max(0, boss.health) * 0.8, 5, '#d8344a'); }
+    if (boss.state === 'hover' || boss.state === 'swoop') { fillRect(95, 25, 130, 7, PALETTE.k); fillRect(96, 26, Math.max(0, boss.health) / boss.maxHealth * 128, 5, '#d8344a'); }
   }
   ctx.font = "7px 'Press Start 2P', monospace"; ctx.textAlign = 'right'; ctx.fillStyle = '#f4f0e6';
   if (gameState === 'play') {
@@ -3402,9 +4281,9 @@ function drawInterface() {
   if (gameState === 'menu') { drawCharacterWindow(); return; }
   if (gameState === 'map') { drawMap(); return; }
   if (gameState === 'shop') { drawShop(); return; }
-  if (gameState === 'talk') drawDialogue();
+  if (gameState === 'talk' && !glanceTimer) drawDialogue();
   if (messageTimer && gameState === 'play') { fillRect(0, 160, 320, 20, PALETTE.k); drawText(message, 173, '#f4f0e6', 7); }
-  if (gameState === 'play' || gameState === 'talk') return;
+  if (['play', 'talk', 'saving', 'entering'].includes(gameState)) return;
   fillRect(0, 0, 320, 180, 'rgba(26,16,38,.82)');
   if (gameState === 'win') {
     drawText('YOU MADE IT TO THE PORTAL', 70, '#f2c14e', 10);
@@ -3426,9 +4305,8 @@ function drawCafeteria() {
   fillRect(left + 171, floorY - 125, 122, 34, PALETTE.k);
   ctx.textAlign = 'center';
   ctx.font = "8px 'Press Start 2P', monospace"; ctx.fillStyle = '#f4f0e6';
-  ctx.fillText('CAFETERIA', left + 232, floorY - 112);
   ctx.font = "6px 'Press Start 2P', monospace"; ctx.fillStyle = '#f2c14e';
-  ctx.fillText('Today: mystery meat', left + 232, floorY - 98);
+  ctx.fillText('Today: mystery meat', left + 232, floorY - 105);
 
   // Serving counter with food trays under a glass sneeze guard
   fillRect(left + 40, floorY - 30, 384, 30, '#8a90a8');
@@ -3561,6 +4439,10 @@ const ken_torso = HERO_UPPER.slice(HEAD_ROWS).map((row, y) => [...row.padEnd(16,
 // Shorts end after the third leg row; below that the legs are bare down to his sneakers.
 const ken_legs = HERO_LEGS[0].map((row, y) => recolor(row, y < 3 ? {b:'x', B:'X', L:'x'} : {b:'s', B:'a', L:'s'}));
 const NPC_IMAGE = makeSprite(ken_head.concat(ken_torso, ken_legs));
+// Builds the three walking poses for someone drawn from the side-view art: the head leans, the arm swings
+// and the legs move just as Kith's do. Each recolor function turns the shared rows into that person.
+const walkFrames = (head, dressTorso, dressLegs) => HERO_LEGS.map((legs, pose) =>
+  makeSprite(leanHead(head, pose).concat(dressTorso(HERO_TORSOS[pose]), dressLegs(legs))));
 
 // Night sky, a moon and two layers of pine trees that scroll at different speeds.
 function drawForestBackground(cameraX) {
@@ -3592,7 +4474,7 @@ function makeStudent(jacket) {
   return makeSprite(head.concat(body));
 }
 // Grey hair, glasses, a brown jacket and slacks. Two leg frames so he can walk.
-const neitzFrames = [HERO_LEGS[0], HERO_LEGS[1]].map((legs, pose) => {
+const neitzFrames = HERO_LEGS.map((legs, pose) => {
   const head = HERO_UPPER.slice(0, KITH_HEAD.length).map((row, index) => {
     const recolored = recolor(row, {h:'g', H:'W'});
     return index === 6 ? recolored.slice(0, 9) + 'kkWkk' + recolored.slice(14) : recolored;   // glasses
@@ -3601,7 +4483,7 @@ const neitzFrames = [HERO_LEGS[0], HERO_LEGS[1]].map((legs, pose) => {
   return makeSprite(leanHead(head, pose).concat(body));
 });
 
-const NPC_IMAGES = {ken: NPC_IMAGE, kenInside: NPC_IMAGE, melissa: makeSprite(melissaHead.concat(melissaBody)),
+const NPC_IMAGES = {ken: NPC_IMAGE, kenLocker: NPC_IMAGE, kenInside: NPC_IMAGE, melissa: makeSprite(melissaHead.concat(melissaBody)),
   neitz: neitzFrames[0],
   merchant: makeSprite(HERO_UPPER.slice(0, KITH_HEAD.length).map(row => recolor(row, {h:'r', H:'Q'}))
     .concat(HERO_UPPER.slice(KITH_HEAD.length).concat(HERO_LEGS[0]).map(row => recolor(row, {r:'y', R:'o', Q:'Y', b:'c', B:'C', L:'M'})))),
@@ -3617,6 +4499,18 @@ const NPC_IMAGES = {ken: NPC_IMAGE, kenInside: NPC_IMAGE, melissa: makeSprite(me
   bigMoney: makeStudent({r:'p', R:'M', Q:'y', w:'y'}), lilBill: makeStudent({r:'t', R:'d', Q:'z'}),
   smallChange: makeStudent({r:'y', R:'o', Q:'Y'})};
 
+// Ken's flannel, applied to whichever torso pose is being built.
+const flannel = rows => rows.map((row, y) => [...row.padEnd(16, '.')].map((letter, x) => {
+  if ('rRQ'.includes(letter)) return ['r', 'R', 'k'][(x % 3 === 0 ? 1 : 0) + (y % 3 === 1 ? 1 : 0)];
+  return {b:'x', B:'X', L:'x'}[letter] || letter;
+}).join(''));
+// Shorts for the first three leg rows, bare legs below.
+const shortsAndShins = rows => rows.map((row, y) => recolor(row, y < 3 ? {b:'x', B:'X', L:'x'} : {b:'s', B:'a', L:'s'}));
+const kenWalk = walkFrames(ken_head, flannel, shortsAndShins);
+const melissaDress = rows => rows.map(row => recolor(row, {r:'Q', R:'r', Q:'w'}));
+const melissaWalk = walkFrames(melissaHead, melissaDress, melissaDress);
+const NPC_WALK_FRAMES = {ken: kenWalk, kenLocker: kenWalk, kenInside: kenWalk, melissa: melissaWalk};
+
 // Mr Neitz's own door, and Mr Neitz while he walks to it.
 function drawTeacherExit() {
   if (currentArea !== 10) return;
@@ -3630,8 +4524,8 @@ function drawTeacherExit() {
   ctx.translate(leavingTeacher.x + 8, 296 + 40);
   ctx.scale(1.5, 2.16);
   ctx.translate(0, -20);
-  const step = Math.floor(frameCount / 10) % 2;
-  drawStepping(neitzFrames[step], -8, -5, step === 1);
+  const pose = walkPose(9);
+  drawStepping(neitzFrames[pose], -8, -5, pose !== 0);
   ctx.restore();
 }
 
@@ -3647,7 +4541,9 @@ function drawNpcs() {
     const facing = npc.faces || (player.x < npc.x ? -1 : 1);
     ctx.scale(facing * 1.5 * (npc.width || (height < 1 ? 0.9 : 1)), 2 * height);
     ctx.translate(0, -npc.h / 2);
-    drawStepping(NPC_IMAGES[id], -8, -5, Boolean(npc.isWalking) && Math.floor(frameCount / 8) % 2 === 1);
+    // Ken takes quicker steps when he is running from the locker room.
+    const pose = npc.isWalking && NPC_WALK_FRAMES[id] ? walkPose(id === 'kenLocker' ? 5 : 7) : 0;
+    drawStepping(pose ? NPC_WALK_FRAMES[id][pose] : NPC_IMAGES[id], -8, -5, pose !== 0);
     ctx.restore();
     if (gameState === 'play' && npc.isMerchant && nearbyNpc() === npc) {
       ctx.font = "6px 'Press Start 2P', monospace"; ctx.textAlign = 'center'; ctx.fillStyle = '#f4f0e6';
@@ -3681,7 +4577,7 @@ function drawWoods() {
   ctx.fillText('HIGH SCHOOL', left + 144, floorY - 92);
   // Front entrance and steps at the far end
   fillRect(left + 236, floorY - 66, 46, 66, PALETTE.k);
-  fillRect(left + 238, floorY - 64, 20, 64, '#a0603a'); fillRect(left + 260, floorY - 64, 20, 64, '#a0603a');
+  drawEntranceDoors(floorY);
   fillRect(left + 228, floorY - 72, 62, 6, '#c9c4d8');
   drawMarquee(42 * TILE_SIZE, floorY);
 }
@@ -3754,6 +4650,10 @@ function drawFrame() {
   drawPosters();
   drawTiles(cameraX); if (currentArea === 1) drawCeilingGap(); drawFloorGap(); drawDoor(); drawExitDoors(); drawNpcs(); drawCheckoutDesk(); drawDrag(); drawItems(); drawCharacters(); drawExtras(); drawShards(); drawDamageNumbers();
   ctx.restore();
+  if (gameState === 'dead') { drawDeathScreen(); return; }   // covers everything, interface included
+  if (gameState === 'saving') drawSaveLighting(cameraX, cameraY);
+  if (gameState === 'entering' && entering > FADE_AT)
+    fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 'rgba(8,4,12,' + (entering - FADE_AT) / (ENTERED_AT - FADE_AT) + ')');
   // The interface is laid out on a 320 x 180 grid and scaled to the screen.
   ctx.save();
   ctx.scale(SCREEN_WIDTH / 320, SCREEN_HEIGHT / 180);
