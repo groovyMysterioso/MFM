@@ -218,6 +218,7 @@ const STAT_GROWTH = {maxHealth: 10, strength: 2, defense: 0.5, luck: 1};   // De
 const HIT_DAMAGE = 10;   // what a penny does to an enemy, before Strength
 // Damage each kind of enemy does to Kith, before Defense.
 const ZOMBIE_DAMAGE = 16, PANTHER_DAMAGE = 20, PROJECTILE_DAMAGE = 18, FLEA_DAMAGE = 18, BOSS_DAMAGE = 24;
+const ERIN_TOUCH_DAMAGE = 20, ERIN_PAINT_DAMAGE = 14;   // she comes early, so she hits softer than later bosses
 let progress;            // level, experience and clothes: kept when Kith is knocked out
 
 const experienceNeeded = () => progress.level * 60;
@@ -592,7 +593,26 @@ const AREAS = {
   51: {width: 30, rows: 42, style: 'shaft', colors: ['#2c2a38', '#2c2a38'], platforms: [],
       blocks: [[1,8,11,35],[18,8,28,35]],
       stairsDown: {to: 19, column: 29},   // the hole in the floor drops back to the locker room
-      zombies: [], lamps: [[9,40],[20,40],[13,32],[16,24],[13,16],[6,8],[24,8]]},
+      zombies: [], lamps: [[9,40],[20,40],[13,32],[16,24],[13,16],[6,8],[24,8]],
+      doors: [{column: 28, floor: 8, to: 52, ...atColumn(4), label: 'UPPER HALL'}]},
+  // The hall at the top of the shaft.
+  52: {width: 50, colors: ['#262a44', '#5a4a6e'], platforms: [[14,19,18],[30,35,18]],
+      zombies: [[14,21],[22,21],[30,21],[38,21],[42,21]], lamps: [[8,21],[18,21],[28,21],[38,21]],
+      doors: [{column: 1, floor: 21, to: 51, ...atColumn(24, 8), label: 'SHAFT'},
+              {column: 48, floor: 21, to: 53, ...atColumn(4, 40), label: 'CLOCKWORK STAIRS'}]},
+  // Clockwork stairs: a climb over gears to a ledge and the clock tower door.
+  53: {width: 30, rows: 42, style: 'clockwork', colors: ['#2e2430', '#2e2430'],
+      platforms: [[4,8,37],[11,13,34],[16,18,31],[21,26,28],[16,20,25],[10,13,22],[5,7,19],[10,15,16],[17,21,13],[13,16,10],
+                  [23,25,34],[2,6,25],[21,25,19],[3,5,13]],   // the last four are side steps
+      blocks: [[19,8,28,9]], zombies: [], lamps: [[3,40],[26,40],[24,28],[4,19],[23,8]],
+      doors: [{column: 1, floor: 40, to: 52, ...atColumn(44), label: 'UPPER HALL'},
+              {column: 28, floor: 8, to: 54, ...atColumn(4, 40), label: 'CLOCK TOWER'}]},
+  // The clock tower itself. The top walk runs under the great clock face.
+  54: {width: 30, rows: 42, style: 'clockwork', colors: ['#241e30', '#241e30'],
+      platforms: [[6,8,37],[11,17,34],[20,24,31],[15,17,28],[8,12,25],[3,6,22],[8,10,19],[13,19,16],[22,26,13],[8,21,11],
+                  [2,5,31],[24,28,22],[3,5,14]],
+      zombies: [], lamps: [[4,40],[25,40],[3,22],[26,22],[10,11],[19,11]],
+      doors: [{column: 1, floor: 40, to: 53, ...atColumn(24, 8), label: 'CLOCKWORK STAIRS'}]},
   // The shower room.
   20: {width: 30, style: 'showers', colors: ['#8fb8bc', '#5e8a92'], platforms: [[8,12,17],[19,23,17]],   // high enough to clear the charge
       zombies: [],
@@ -816,7 +836,11 @@ function loadArea(number) {
     fillTiles(60, 18, 60, 20, GATE);
   }
   (area.blocks || []).forEach(([left, top, right, bottom]) => fillTiles(left, top, right, bottom, WALL));
-  area.platforms.forEach(([first, last, row]) => fillTiles(first, row, last, row, PLATFORM));
+  area.platforms.forEach(([first, last, row], index) => {
+    // Upright cogs are round, so they are not tiles: rideCogs holds Kith up on those.
+    if (area.style === 'clockwork' && index % 2 === 0 && last - first < 5) return;
+    fillTiles(first, row, last, row, PLATFORM);
+  });
 
   if (!savedAreas[number]) savedAreas[number] = {itemDrops: []};
   zombies = area.zombies.map(([column, row], index) => {
@@ -829,9 +853,10 @@ function loadArea(number) {
   });
   pantherQueue = (area.panthers || []).map(([column], index) => ({triggerX: column * TILE_SIZE - PANTHER_TRIGGER, delay: 40 + index * 40}));
   moveEnemiesFromDoors(area);
+  placeStageEnemies();
   zombies.push(...(area.pyramids || []).flatMap(makePyramid));
   poms = [];
-  if (isMeetingPending(number)) { zombies = []; pantherQueue = []; }   // Ken is waiting: nothing else is here
+  if (isMeetingPending(number)) { zombies = []; pantherQueue = []; maskFlight = null; }   // Ken is waiting: nothing else is here
   itemDrops = [];   // nothing dropped stays behind; one-of-a-kind finds are put back below
   lamps = area.lamps.map(([column, row]) => ({x: column * TILE_SIZE + 4, y: row * TILE_SIZE - (number === 0 || area.isStairwell ? 70 : row === 21 ? 90 : 60), w: 10, h: 16, isBroken: false}));
   if (number === 49 && !progress.ownedOutfits.includes('letterman') && !itemDrops.some(drop => drop.id === 'letterman'))
@@ -882,13 +907,15 @@ function changeArea(number, x, y) {
 const STITCH_HEALTH = 360, STITCH_DAMAGE = 30;   // far tougher than the other bosses
 function resetBoss() {
   const isDefeated = !ARENAS[currentArea] || defeatedBosses.has(currentArea);   // only arenas have bosses
+  // The principal's office stays empty until Mr Neitz has walked out of his classroom.
+  const isAbsent = currentArea === 36 && !progress.neitzGone;
   boss = {direction: -1, kind: currentArea === 20 ? 'stitch' : currentArea === 1 ? 'crowe' : currentArea === 13 ? 'money' : currentArea === 36 ? 'neitz' : currentArea === 26 ? 'succubus' : 'artist', x: (ARENAS[currentArea]?.bossColumn || 0) * TILE_SIZE, y: 21 * TILE_SIZE - 80, w: 48, h: 80, vx: 0, vy: 0,
-    state: isDefeated ? 'dead' : 'waiting', timer: 0, health: isDefeated ? 0 : 160, hurtTimer: 0, lastWhipId: 0};
+    state: isDefeated || isAbsent ? 'dead' : 'waiting', timer: 0, health: isDefeated ? 0 : 160, hurtTimer: 0, lastWhipId: 0};
   if (boss.kind === 'stitch') Object.assign(boss, {w: 48, h: 56, y: 21 * TILE_SIZE - 56, health: isDefeated ? 0 : STITCH_HEALTH});
   if (boss.kind === 'neitz') Object.assign(boss, {w: 34, h: 58, y: 21 * TILE_SIZE - 58, health: isDefeated ? 0 : NEITZ_UNSHAKEN.health, isWeakened: false});
   if (boss.kind === 'succubus') Object.assign(boss, {w: 30, h: 60, y: 21 * TILE_SIZE - 90, health: isDefeated ? 0 : SUCCUBUS_HEALTH, darkTimer: 0, hasDarkened: false});
   mists = [];
-  player && (player.drowsyTimer = 0);
+  player && (player.drowsyTimer = player.slimedTimer = 0);
   boss.maxHealth = boss.kind === 'succubus' ? SUCCUBUS_HEALTH : boss.kind === 'stitch' ? STITCH_HEALTH : boss.kind === 'neitz' ? NEITZ_UNSHAKEN.health : 160;
   books = [];
   paintBlobs = [];
@@ -1253,10 +1280,24 @@ function rollItemDrop(zombie) {
 }
 
 // Zombies past the doors are tougher and worth more.
-const zombieExperience = zombie => zombie.isPanther ? 35 : zombie.homeX > 60 * TILE_SIZE || currentArea >= 2 ? 15 : 10;
+const zombieExperience = zombie => ENEMIES[zombie.kind] ? Math.round(STAGE_EXPERIENCE[ENEMIES[zombie.kind].stage - 1] * (zombie.isElite ? 1.5 : 1)) :
+  zombie.isPanther ? 35 : zombie.homeX > 60 * TILE_SIZE || currentArea >= 2 ? 15 : 10;
 
 function damageZombie(zombie, knockDirection, damage) {
+  // The mascot's shield stops anything that comes at him from the front.
+  if (zombie.kind === 'mascot' && knockDirection && knockDirection === -zombie.facing) {
+    if (damageNumbers.length && damageNumbers[damageNumbers.length - 1].y === zombie.y) damageNumbers.pop();
+    showNumber(zombie.x + zombie.w / 2, zombie.y, 'BLOCK', '#8a90a8');
+    playBeep(1200, 0.08, 'square');
+    return;
+  }
   zombie.health -= damage;
+  // A skeleton's first fall only leaves a heap; it has to be hit again to stay down.
+  if (zombie.kind === 'skeleton' && !zombie.isPile && zombie.health <= 0) {
+    Object.assign(zombie, {health: 1, isPile: true, pileTimer: 200, hurtTimer: 18, vx: 0});
+    playBeep(520, 0.15, 'square');
+    return;
+  }
   zombie.hurtTimer = 18;
   zombie.vx = knockDirection * 2.5;
   zombie.vy = -1.5;
@@ -1475,13 +1516,13 @@ function updateArtist() {
     if (boss.y >= floorY) { boss.y = floorY; boss.state = 'hover'; boss.timer = isEnraged ? 90 : 130; playBeep(80, 0.2); }
   }
   boss.x = Math.max(arenaLeft(), Math.min(arenaRight() - boss.w, boss.x));
-  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, BOSS_DAMAGE);
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, ERIN_TOUCH_DAMAGE);
 }
 
 function updatePaint() {
   for (const blob of paintBlobs) {
     blob.x += blob.vx; blob.y += blob.vy; blob.vy += 0.15;
-    if (!player.invincibleTimer && overlaps(player, blob)) { hurtPlayer(blob.x, PROJECTILE_DAMAGE); blob.used = true; }
+    if (!player.invincibleTimer && overlaps(player, blob)) { hurtPlayer(blob.x, blob.isCash ? PROJECTILE_DAMAGE : ERIN_PAINT_DAMAGE); blob.used = true; }
     if (isSolid(tileAt(blob.x, blob.y + blob.h))) blob.used = true;
   }
   paintBlobs = paintBlobs.filter(blob => !blob.used);
@@ -2010,7 +2051,8 @@ function updatePlayer() {
   if (isRooted) justPressed.jump = false;
   // Steering is locked for a moment after being hit so the knockback is felt.
   if (player.drowsyTimer) player.drowsyTimer--;
-  if (player.invincibleTimer < 45) player.vx = isRooted ? 0 : moveDirection * (player.drowsyTimer ? 0.8 : 1.6);   // drowsiness slows him
+  if (player.slimedTimer) player.slimedTimer--;
+  if (player.invincibleTimer < 45) player.vx = isRooted ? 0 : moveDirection * (player.drowsyTimer || player.slimedTimer ? 0.8 : 1.6);   // drowsiness and slop slow him
   updateDash(isRooted);
   // Grip tape: pushing into a wall in mid-air clings to it.
   const isTouchingWall = side => [6, player.h - 6].every(down => isSolid(tileAt(side > 0 ? player.x + player.w + 1 : player.x - 1, player.y + down)));
@@ -2026,7 +2068,7 @@ function updatePlayer() {
   if (player.dropTimer) player.dropTimer--;
   // Down + jump on a platform drops through it. Solid floors can't be dropped through.
   const feetTiles = [player.x + 1, player.x + player.w / 2, player.x + player.w - 1].map(x => tileAt(x, player.y + player.h + 1));
-  const isOnPlatform = player.onGround && feetTiles.includes(PLATFORM) && !feetTiles.some(isSolid);
+  const isOnPlatform = player.onGround && (player.cogIndex != null || feetTiles.includes(PLATFORM)) && !feetTiles.some(isSolid);
   if (justPressed.jump && heldKeys.down && isOnPlatform) {
     player.dropTimer = 10; player.coyoteTimer = 0; player.y += 1; player.vy = 1;
     justPressed.jump = false;
@@ -2046,7 +2088,9 @@ function updatePlayer() {
   if (player.isGliding) player.vy = GLIDE_SPEED;
   if (player.clingSide && player.vy > CLING_SPEED) { player.vy = CLING_SPEED; player.isGliding = false; }
   const wasOnGround = player.onGround;
+  const footBeforeMoving = player.y + player.h;
   moveActor(player);
+  rideCogs(footBeforeMoving);
   if (player.onGround) player.kickTimer = 0;
   if (player.dashTimer && wasOnGround && !player.onGround) player.onGround = false;
   if (player.onGround) { player.canAirJump = true; player.hasAirDashed = false; }
@@ -2080,6 +2124,7 @@ function updatePlayer() {
         if (flea.lastWhipId !== player.whipId && isHit(flea)) { flea.lastWhipId = player.whipId; damageFlea(flea, weapon.damage); }
       for (const book of books) if (isHit(book)) destroyBook(book);
       for (const pom of poms) if (isHit(pom)) pom.isGone = true;   // they can be swatted away
+      for (const shot of enemyShots) if (shot.kind !== 'puddle' && isHit(shot)) shot.life = 0;
       if (boss.lastWhipId !== player.whipId && isHit(boss)) { boss.lastWhipId = player.whipId; damageBoss(weapon.damage); }
     }
   }
@@ -2125,6 +2170,371 @@ function updateBoomerang() {
   for (const book of books) if (overlaps(cross, book)) destroyBook(book);
   if (boss.state !== 'dead' && isNew(boss)) damageBoss(secondaryDamage(BOOMERANG_DAMAGE));
   for (const lamp of lamps) if (!lamp.isBroken && overlaps(cross, lamp)) breakLamp(lamp);
+}
+
+// ---------- Stage enemies ----------
+// Ten kinds that join the zombies the further Kith gets from the front doors.
+// To take one out of the game, set its isOn to false.
+const ENEMIES = {
+  dodgeball: {isOn: true, stage: 1, w: 16, h: 40, health: 1},    // throws a ball that bounces
+  skater:    {isOn: true, stage: 1, w: 16, h: 40, health: 1},    // rushes past
+  lunch:     {isOn: true, stage: 2, w: 16, h: 60, health: 20},   // flings slop that leaves a puddle
+  skeleton:  {isOn: true, stage: 2, w: 16, h: 44, health: 1},    // falls apart, then rebuilds unless hit again
+  locker:    {isOn: true, stage: 2, w: 15, h: 58, health: 20, isLockerHallOnly: true},   // looks ordinary until he is close
+  coach:     {isOn: true, stage: 3, w: 16, h: 60, health: 30},   // blows a whistle and charges
+  wraith:    {isOn: true, stage: 3, w: 16, h: 40, health: 20},   // floats through walls
+  mask:      {isOn: true, stage: 3, w: 16, h: 18, health: 1},    // drama masks that fly in on a wave
+  mascot:    {isOn: true, stage: 4, w: 20, h: 56, health: 30},   // his shield blocks hits from the front
+  hollow:    {isOn: true, stage: 4, w: 16, h: 40, health: 30}    // a shadow that copies Kith's attacks
+};
+// A room's stage depends on how many doors it is from the entrance: the first depth of stages 2, 3 and 4.
+const STAGE_DEPTHS = [6, 12, 18];
+const ELITE_DEPTH = 15;                       // from here on, returning kinds come back red and meaner
+const STAGE_EXPERIENCE = [12, 18, 26, 36];
+const MASKS_PER_ROOM = 5;
+
+let roomDepths = null;
+function getRoomDepths() {
+  if (roomDepths) return roomDepths;
+  const links = mapLinks(), queue = [1];
+  roomDepths = {1: 0};
+  while (queue.length) {
+    const room = queue.shift();
+    for (const [first, second] of links) {
+      const next = first === room ? second : second === room ? first : null;
+      if (next !== null && !(next in roomDepths)) { roomDepths[next] = roomDepths[room] + 1; queue.push(next); }
+    }
+  }
+  return roomDepths;
+}
+const stageAt = depth => 1 + STAGE_DEPTHS.filter(first => depth >= first).length;
+
+// True where the back wall is a row of lockers.
+const isLockerHall = number => number >= 3 && ![8, 10, 13].includes(number) && !AREAS[number].style && !AREAS[number].isStairwell;
+
+// Which of a room's ordinary zombies to swap out, as [index, kind, isElite].
+function stageSwaps(number) {
+  const depths = getRoomDepths(), depth = depths[number];
+  if (depth === undefined || !AREAS[number].zombies.length || ARENAS[number]) return [];   // boss rooms stay as they were
+  const stage = stageAt(depth);
+  // The rooms of each stage take turns introducing its newcomers.
+  const rank = Object.keys(AREAS).map(Number)
+    .filter(room => AREAS[room].zombies.length && !ARENAS[room] && room in depths && stageAt(depths[room]) === stage)
+    .sort((a, b) => depths[a] - depths[b] || a - b).indexOf(number);
+  const kinds = Object.keys(ENEMIES).filter(kind => ENEMIES[kind].isOn && (!ENEMIES[kind].isLockerHallOnly || isLockerHall(number)));
+  const newcomers = kinds.filter(kind => ENEMIES[kind].stage === stage), veterans = kinds.filter(kind => ENEMIES[kind].stage < stage);
+  const swaps = [];
+  if (newcomers.length) swaps.push([1, newcomers[rank % newcomers.length], false]);
+  if (rank < newcomers.length) return swaps;   // each newcomer is met on its own first
+  if (veterans.length) swaps.push([3, veterans[rank % veterans.length], depth >= ELITE_DEPTH]);
+  if (newcomers.length > 1) swaps.push([4, newcomers[(rank + 1) % newcomers.length], false]);
+  return swaps;
+}
+
+let enemyShots = [];          // balls, slop, puddles and shadow orbs
+let maskFlight = null;        // masks still to fly into this room: {left, wait, isElite}
+
+function makeStageEnemy(kind, x, floorY, isElite) {
+  const {w, h, health} = ENEMIES[kind];
+  return {x, y: floorY - h, w, h, vx: 0, vy: 0, kind, isElite, health: isElite ? Math.max(25, health * 2) : health,
+    facing: -1, homeX: x, colorIndex: 0, hurtTimer: 0, lastWhipId: 0, wait: 60, act: 0};
+}
+
+function placeStageEnemies() {
+  enemyShots = []; maskFlight = null;
+  for (const [index, kind, isElite] of stageSwaps(currentArea)) {
+    const old = zombies[index];
+    if (!old) continue;
+    if (kind === 'mask') {   // not standing in the room: they fly in
+      maskFlight = {left: MASKS_PER_ROOM, wait: 120, isElite};
+      zombies[index] = null;
+    } else if (kind === 'locker') {   // lined up exactly over one of the lockers painted on the wall
+      zombies[index] = makeStageEnemy(kind, Math.round(old.x / TILE_SIZE) * TILE_SIZE, 21 * TILE_SIZE, isElite);
+    } else zombies[index] = makeStageEnemy(kind, old.x, old.y + old.h, isElite);
+  }
+  zombies = zombies.filter(Boolean);
+  // The clock rooms never run out of masks: one after another, for as long as he stays.
+  if (AREAS[currentArea].style === 'clockwork' && ENEMIES.mask.isOn) maskFlight = {left: Infinity, wait: 90, isElite: false, atOnce: 2};
+}
+
+const enemyDamage = enemy => Math.round(ZOMBIE_DAMAGE * (enemy.isElite ? 1.5 : 1));
+const enemyRest = (enemy, frames) => Math.round(frames * (enemy.isElite ? 0.6 : 1));
+
+function throwShot(enemy, kind, vx, vy) {
+  enemyShots.push({kind, x: enemy.x + 4, y: enemy.y + 12, w: 9, h: 9, vx, vy, life: 240, damage: enemyDamage(enemy)});
+  playNoise(0.15, 0.25, 1500, 500);
+}
+
+// True if the enemy can take a step that way without walking into a wall or off a ledge.
+const canStep = (enemy, direction) => {
+  const aheadX = direction > 0 ? enemy.x + enemy.w + 3 : enemy.x - 3;
+  return Boolean(tileAt(aheadX, enemy.y + enemy.h + 2)) && !isSolid(tileAt(aheadX, enemy.y + enemy.h - 4));
+};
+
+function updateStageEnemy(enemy) {
+  const dx = player.x - enemy.x, toKith = Math.sign(dx) || 1, distance = Math.abs(dx);
+  const isLevel = Math.abs(player.y + player.h - enemy.y - enemy.h) < 40;
+  if (enemy.wait) enemy.wait--;
+  if (enemy.kind === 'wraith') {   // no floor or walls for this one
+    if (enemy.hurtTimer) { enemy.hurtTimer--; enemy.x += enemy.vx; enemy.vx *= 0.85; }
+    else if (distance < 240) {
+      enemy.facing = toKith;
+      const speed = enemy.isElite ? 0.7 : 0.45, dy = player.y - enemy.y, length = Math.hypot(dx, dy) || 1;
+      enemy.x += dx / length * speed; enemy.y += dy / length * speed;
+    }
+  } else if (enemy.kind === 'mask') {
+    if (enemy.hurtTimer) enemy.hurtTimer--;
+    enemy.act++;
+    enemy.x += enemy.vx;
+    enemy.y = enemy.baseY + Math.sin(enemy.act / 14) * 34;
+    if (enemy.x < camera.x - 80 || enemy.x > camera.x + SCREEN_WIDTH + 80) { enemy.health = 0; enemy.isGone = true; }
+  } else {
+    if (enemy.hurtTimer) { enemy.hurtTimer--; enemy.vx *= 0.85; enemy.act = 0; enemy.run = 0; enemy.isLeaping = false; }
+    else if (enemy.isPile) {
+      enemy.vx = 0;
+      if (--enemy.pileTimer <= 0) { enemy.isPile = false; enemy.health = enemy.isElite ? 25 : 1; playBeep(300, 0.2); }
+    } else stepStageEnemy(enemy, dx, toKith, distance, isLevel);
+    enemy.vy = Math.min(enemy.vy + GRAVITY, MAX_FALL_SPEED);
+    moveActor(enemy);
+  }
+  if (enemy.kind === 'locker' && enemy.hurtTimer) enemy.isAwake = true;   // hitting one gives it away
+  const isHarmless = enemy.isPile || enemy.hurtTimer || (enemy.kind === 'locker' && !enemy.isAwake);
+  if (!isHarmless && !player.invincibleTimer && overlaps(player, enemy)) hurtPlayer(enemy.x, enemyDamage(enemy));
+}
+
+function stepStageEnemy(enemy, dx, toKith, distance, isLevel) {
+  const walk = speed => { enemy.vx = enemy.onGround && canStep(enemy, enemy.facing) ? enemy.facing * speed : 0; };
+  switch (enemy.kind) {
+    case 'dodgeball': {
+      if (enemy.run) {   // the run-up, cut short at a ledge, a wall or close to Kith
+        enemy.run--; walk(1.8);
+        if (!enemy.run || !enemy.vx || distance < 60) { enemy.run = 0; enemy.vx = 0; enemy.vy = -4.6; enemy.isLeaping = true; }
+      } else if (enemy.isLeaping) {
+        enemy.vx = 0;
+        if (enemy.vy >= -0.4) {   // thrown from the top of the jump
+          enemy.facing = toKith;
+          const aimX = player.x + player.w / 2 - (enemy.x + 8), aimY = player.y + player.h / 2 - (enemy.y + 16), length = Math.hypot(aimX, aimY) || 1;
+          throwShot(enemy, 'ball', aimX / length * 3.4, aimY / length * 3.4);
+          enemy.isLeaping = false; enemy.wait = enemyRest(enemy, 130);
+        }
+      } else {
+        enemy.vx = 0;
+        if (distance > 260 || !isLevel) return;
+        enemy.facing = toKith;
+        if (!enemy.wait) enemy.run = 30;
+      }
+      return;
+    }
+    case 'lunch': {
+      enemy.vx = 0;
+      if (distance > 260 || !isLevel) return;
+      enemy.facing = toKith;
+      if (enemy.wait) return;
+      throwShot(enemy, 'slop', dx / 55, -3.6);
+      enemy.wait = enemyRest(enemy, 160);
+      return;
+    }
+    case 'skater': case 'coach': {
+      const isCoach = enemy.kind === 'coach';
+      if (enemy.act > 0) {   // already charging: no steering, stopping at a wall or ledge
+        enemy.act--;
+        walk(isCoach ? 3.2 : 2.6);
+        if (!enemy.vx || !enemy.act) { enemy.act = 0; enemy.vx = 0; enemy.wait = enemyRest(enemy, 90); }
+      } else if (enemy.windUp) {
+        enemy.vx = 0;
+        if (!--enemy.windUp) enemy.act = 70;
+      } else if (!enemy.wait && isLevel && distance < 190) {
+        enemy.facing = toKith;
+        if (isCoach) { enemy.windUp = enemyRest(enemy, 40); playBeep(2100, 0.35, 'square'); }   // the whistle
+        else enemy.act = 70;
+      } else enemy.vx = 0;
+      return;
+    }
+    case 'skeleton': {
+      if (distance < 130 && isLevel) enemy.facing = toKith;
+      else if (Math.abs(enemy.x - enemy.homeX) > 40) enemy.facing = Math.sign(enemy.homeX - enemy.x);
+      else if (!canStep(enemy, enemy.facing)) enemy.facing *= -1;
+      walk(distance < 130 ? 0.8 : 0.35);
+      return;
+    }
+    case 'locker': {
+      if (!enemy.isAwake) { enemy.vx = 0; if (distance < 52 && isLevel) { enemy.isAwake = true; enemy.wait = 24; playBeep(90, 0.3, 'square'); } return; }
+      enemy.facing = toKith;
+      if (enemy.onGround) {
+        enemy.vx = 0;
+        if (!enemy.wait && distance < 200) { enemy.vy = -3.4; enemy.vx = toKith * 1.5; enemy.wait = enemyRest(enemy, 55); }
+      }
+      return;
+    }
+    case 'mascot': {
+      // He turns slowly, so there is time to get behind him.
+      if (!enemy.wait && distance < 220) { enemy.facing = toKith; enemy.wait = enemyRest(enemy, 75); }
+      walk(distance < 220 && isLevel && Math.sign(dx) === enemy.facing ? 0.5 : 0);
+      return;
+    }
+    case 'hollow': {
+      if (distance < 240) enemy.facing = toKith;
+      walk(distance > 56 && distance < 220 && isLevel ? 0.7 : 0);
+      // Remember what Kith just did, and do it back half a second later.
+      if (distance < 220 && !enemy.echo) {
+        if (player.whipTimer && enemy.seenWhip !== player.whipId) { enemy.seenWhip = player.whipId; enemy.echo = enemyRest(enemy, 32); enemy.echoKind = 'whip'; }
+        else if (justPressed.snap) { enemy.echo = enemyRest(enemy, 32); enemy.echoKind = 'snap'; }
+      }
+      if (enemy.lash) enemy.lash--;
+      if (enemy.echo && !--enemy.echo) {
+        if (enemy.echoKind === 'snap') throwShot(enemy, 'orb', enemy.facing * 2.6, 0);
+        else {
+          enemy.lash = 14;
+          const reach = {x: enemy.facing > 0 ? enemy.x + enemy.w : enemy.x - 56, y: enemy.y + 14, w: 56, h: 8};
+          if (!player.invincibleTimer && overlaps(player, reach)) hurtPlayer(enemy.x, enemyDamage(enemy));
+          playNoise(0.12, 0.25, 3000, 900);
+        }
+      }
+    }
+  }
+}
+
+function updateEnemyShots() {
+  if (maskFlight && maskFlight.left && zombies.filter(enemy => enemy.kind === 'mask' && enemy.health > 0).length < (maskFlight.atOnce || 1) && --maskFlight.wait <= 0) {
+    const direction = player.facing;   // they come from the way Kith is heading
+    const mask = makeStageEnemy('mask', camera.x + (direction > 0 ? SCREEN_WIDTH + 8 : -24), player.y + 30, maskFlight.isElite);
+    Object.assign(mask, {vx: -direction * (maskFlight.isElite ? 2 : 1.5), facing: -direction, baseY: player.y + 6});
+    zombies.push(mask);
+    maskFlight.left--; maskFlight.wait = enemyRest(mask, 150);
+  }
+  for (const shot of enemyShots) {
+    shot.life--;
+    if (shot.kind !== 'puddle') {
+      if (shot.kind === 'slop') shot.vy = Math.min(shot.vy + GRAVITY * 0.6, MAX_FALL_SPEED);   // balls and orbs fly straight
+      shot.x += shot.vx; shot.y += shot.vy;
+      if (isSolid(tileAt(shot.x + (shot.vx > 0 ? shot.w : 0), shot.y))) shot.life = 0;
+      if (shot.kind === 'slop' && shot.vy > 0 && tileAt(shot.x + 4, shot.y + shot.h)) {
+        shot.y = Math.floor((shot.y + shot.h) / TILE_SIZE) * TILE_SIZE - shot.h;
+        Object.assign(shot, {kind: 'puddle', x: shot.x - 10, y: shot.y + 5, w: 30, h: 4, vx: 0, vy: 0, life: 200});
+      } else if (shot.kind !== 'slop' && isSolid(tileAt(shot.x + 4, shot.y + shot.h))) shot.life = 0;
+    }
+    if (overlaps(player, shot) && !player.invincibleTimer) {
+      if (shot.kind === 'puddle') { player.slimedTimer = 60; hurtPlayer(shot.x + shot.w / 2, Math.ceil(shot.damage / 2)); }
+      else { hurtPlayer(shot.x, shot.damage); shot.life = 0; }
+    }
+  }
+  enemyShots = enemyShots.filter(shot => shot.life > 0);
+  zombies = zombies.filter(enemy => !enemy.isGone);
+}
+
+// ----- Their looks -----
+// F and E are bone, A is the mascot's orange fur, G his armour and T the coach's blue tracksuit.
+Object.assign(PALETTE, {F: '#e8e4d4', E: '#a9a48e', A: '#f08a2c', G: '#9aa2b8', T: '#3656a8'});
+const makeStageFrames = (body, legs) => [makeSprite(body.concat(legs[0])), makeSprite(body.concat(legs[1]))];
+const WALK_LEGS = colour => [['...gg.gg....', '...gg.gg....', '...gg.gg....', '...gg.gg....', '...gg.gg....', '..kkk.kkk...'],
+  ['...gg.gg....', '..gg...gg...', '..gg...gg...', '.gg.....gg..', '.gg.....gg..', 'kkk.....kkk.'].map(row => row)]
+  .map(rows => rows.map(row => row.replace(/g/g, colour)));
+const STAGE_FRAMES = {
+  dodgeball: makeStageFrames(['............', '...rrrrr....', '..rrrrrrr...', '..hzzzzzh...', '..zzekeke...', '..zzzzzzz...', '...zzkkz....',
+    '..wwwwww....', '.wwwrrwwzzz.', '.wwwrrww.zz.', '.wwwwwww....', '..wwwwww....', '..rrrrrr....', '..rrrrrr....'], WALK_LEGS('z')),
+  skater: makeStageFrames(['............', '..ttttt.....', '.ttttttt....', 'tthzzzzzh...', '..zzekeke...', '..zzzzzzz...', '...zzkkz....',
+    '..yyyyyy....', '.yyyyyyyzzz.', '.yyyyyyy.zz.', '.yyyyyyy....', '..yyyyyy....', '..gggggg....', '..gggggg....'], WALK_LEGS('g')),
+  lunch: makeStageFrames(['...wwww.....', '..wwwwwww...', '.wwwwwwwww..', '..hzzzzzh...', '..zzekeke...', '..zzzzzzz...', '...zzkkz....',
+    '..ppwwpp....', '.ppwwwwpzzz.', '.ppwwwwpp.Ex', '.ppwwwwpp...', '..pwwwwp....', '..pwwwwp....', '..pwwwwp....'], WALK_LEGS('d')),
+  skeleton: makeStageFrames(['............', '...FFFFF....', '..FFFFFFF...', '..FFFFFFF...', '..FFkkFkk...', '..FFFFkFF...', '...FkFkF....',
+    '....EE......', '..FFFFFFFFF.', '..F.EE.F..F.', '..FFFFFF....', '..F.EE.F....', '....EE......', '...FFFF.....'], WALK_LEGS('F')),
+  coach: makeStageFrames(['............', '...ttttt....', '..tttttttt..', '..hzzzzzh...', '..zzekeke...', '..zzzzzzz...', '...zzkkwy...',
+    '..TTwwTT....', '.TTrwwTTzzz.', '.TTrwwTT.zz.', '.TTrwwTT....', '..TTTTTT....', '..TTTTTT....', '..TTwwTT....'], WALK_LEGS('T')),
+  mascot: makeStageFrames(['..A.....A...', '..AAAAAAA...', '.AAAAAAAAA..', '.AAyyAAyyA..', '.AAAAAAAAA..', '..AwwkwwA...', '...AwwwA....',
+    '..GGGGGG....', '.GGGwwGGAA..', '.GGGwwGG.AA.', '.GGGGGGG....', '..GGGGGG....', '..GGGGGG....', '..GG..GG....'], WALK_LEGS('G'))
+};
+const MASK_IMAGE = makeSprite(['..wwwwwwww..', '.wwwwwwwwww.', 'wwkkwwwwkkww', 'wwkkkwwkkkww', 'wwwwwwwwwwww', 'wwwwwddwwwww',
+  'wwkwwwwwwkww', '.wwkkkkkkww.', '..wwwwwwww..', '....wwww....']);
+
+// Recoloured copies are made once and kept.
+const tintedImages = new Map();
+function tinted(image, colour) {
+  if (!tintedImages.has(image)) tintedImages.set(image, {});
+  const copies = tintedImages.get(image);
+  if (!copies[colour]) {
+    const copy = document.createElement('canvas');
+    copy.width = image.width; copy.height = image.height;
+    const copyCtx = copy.getContext('2d');
+    copyCtx.drawImage(image, 0, 0);
+    copyCtx.globalCompositeOperation = 'source-atop';
+    copyCtx.fillStyle = colour; copyCtx.fillRect(0, 0, copy.width, copy.height);
+    copies[colour] = copy;
+  }
+  return copies[colour];
+}
+const ELITE_TINT = 'rgba(216,52,74,0.55)';
+
+function drawStageEnemy(enemy) {
+  const look = image => enemy.isElite ? tinted(image, ELITE_TINT) : image;
+  const middle = enemy.x + enemy.w / 2, bottom = enemy.y + enemy.h;
+  const isStepping = Math.abs(enemy.vx) > 0.1 && Math.floor(frameCount / 9) % 2 === 1;
+  if (enemy.kind === 'mask') {
+    ctx.save(); ctx.translate(middle, enemy.y + enemy.h / 2); ctx.rotate(Math.sin(enemy.act / 9) * 0.25); ctx.scale(enemy.facing * 1.6, 1.6);
+    ctx.drawImage(look(MASK_IMAGE), -7, -6); ctx.restore();
+    return;
+  }
+  if (enemy.kind === 'locker') { drawBitingLocker(enemy); return; }
+  if (enemy.isPile) {   // a heap of bones, trembling as it gets ready to rise
+    const shake = enemy.pileTimer < 50 ? frameCount % 4 < 2 ? 1 : -1 : 0;
+    for (const [left, up, width] of [[-10, 3, 14], [0, 6, 11], [-6, 9, 9]]) { fillRect(middle + left + shake - 1, bottom - up - 1, width + 2, 5, PALETTE.k); fillRect(middle + left + shake, bottom - up, width, 3, PALETTE.F); }
+    fillRect(middle - 4 + shake, bottom - 17, 9, 8, PALETTE.F); fillRect(middle - 2 + shake, bottom - 14, 2, 2, PALETTE.k); fillRect(middle + 2 + shake, bottom - 14, 2, 2, PALETTE.k);
+    return;
+  }
+  if (enemy.kind === 'wraith') {
+    ctx.save(); ctx.globalAlpha = 0.65; ctx.translate(middle, enemy.y + Math.sin(frameCount / 12) * 3);
+    ctx.fillStyle = enemy.isElite ? '#d8344a' : '#a9d8e8';
+    ctx.beginPath(); ctx.arc(0, 11, 11, Math.PI, 0);
+    for (let x = 11, step = 0; x >= -11; x -= 5.5, step++) ctx.lineTo(x, step % 2 ? 32 : 40 + Math.sin(frameCount / 6 + step) * 3);
+    ctx.fill(); ctx.globalAlpha = 1;
+    for (const offset of [-5, 2]) fillRect(offset + enemy.facing * 2, 9, 3, 5, PALETTE.k);
+    fillRect(enemy.facing * 2 - 2, 18, 5, 6, PALETTE.k);
+    ctx.restore();
+    return;
+  }
+  if (enemy.kind === 'hollow') {
+    const shade = tinted(outfitFrames[progress.outfit][isStepping ? 1 : 0], enemy.isElite ? 'rgba(70,0,14,0.92)' : 'rgba(12,6,22,0.94)');
+    ctx.save(); ctx.translate(middle, enemy.y); ctx.scale(enemy.facing * 1.5, 2); ctx.drawImage(shade, -8, -5); ctx.restore();
+    fillRect(middle + enemy.facing * 1, enemy.y + 6, 3, 2, '#ff3b3b'); fillRect(middle + enemy.facing * 7 - 1, enemy.y + 6, 3, 2, '#ff3b3b');
+    if (enemy.echo) { ctx.font = "8px 'Press Start 2P', monospace"; ctx.textAlign = 'center'; ctx.fillStyle = '#d8344a'; ctx.fillText('!', middle, enemy.y - 14); }
+    if (enemy.lash) for (let step = 8; step < 56; step += 4) fillRect(middle + enemy.facing * step - 2, enemy.y + 18 + Math.sin(step / 7) * 2, 4, 3, '#1a1026');
+    return;
+  }
+  const lift = enemy.kind === 'skater' ? 5 : 0;   // he stands on his board
+  drawSprite(look(STAGE_FRAMES[enemy.kind][isStepping && !lift ? 1 : 0]), middle - 8, enemy.y - lift, enemy.facing, enemy.h);
+  if (lift) { fillRect(middle - 14, bottom - 5, 28, 3, '#c98a4b'); for (const wheel of [-10, 7]) fillRect(middle + wheel, bottom - 2, 3, 3, PALETTE.k); }
+  if (enemy.kind === 'dodgeball' && (enemy.run || enemy.isLeaping || enemy.wait < 40)) drawDodgeball(middle + enemy.facing * 9 - 4, enemy.y + 18);
+  if (enemy.kind === 'mascot') {   // the shield he blocks with, held out in front
+    const x = middle + enemy.facing * 11 - 4;
+    fillRect(x - 1, enemy.y + 18, 10, 30, PALETTE.k); fillRect(x, enemy.y + 19, 8, 28, '#8a90a8'); fillRect(x + 2, enemy.y + 24, 4, 16, '#f2c14e');
+  }
+}
+
+function drawBitingLocker(enemy) {
+  const x = Math.round(enemy.x), y = Math.round(enemy.y);
+  const color = enemy.isAwake && enemy.isElite ? '#a32438' : AREAS[currentArea].colors[1];
+  if (enemy.isAwake) fillRect(x - 1, y - 1, enemy.w + 2, enemy.h + 2, PALETTE.k);
+  // Asleep, it is drawn just like the lockers on the wall.
+  fillRect(x, y, enemy.w, enemy.h, color);
+  for (const offset of [5, 8, 11]) fillRect(x + 3, y + offset, 9, 1, PALETTE.k);
+  if (!enemy.isAwake) { fillRect(x + 11, y + 28, 2, 6, '#c9c4d8'); return; }
+  const gape = 7 + Math.abs(Math.sin(frameCount / 8)) * 9;
+  fillRect(x + 1, y + 28, enemy.w - 2, gape, '#3a0a14');
+  for (let tooth = 1; tooth < enemy.w - 2; tooth += 5) { fillRect(x + tooth, y + 28, 3, 4, '#f4f0e6'); fillRect(x + tooth + 1, y + 24 + gape, 3, 4, '#f4f0e6'); }
+  for (const eye of [2, 9]) fillRect(x + eye, y + 20, 4, 3, '#f2c14e');
+}
+
+function drawDodgeball(x, y) {
+  fillRect(x + 1, y - 1, 7, 11, PALETTE.k); fillRect(x - 1, y + 1, 11, 7, PALETTE.k);
+  fillRect(x + 1, y, 7, 9, '#d8344a'); fillRect(x, y + 1, 9, 7, '#d8344a'); fillRect(x + 2, y + 2, 2, 2, '#ff7a68');
+}
+
+function drawEnemyShots() {
+  for (const shot of enemyShots) {
+    if (shot.kind === 'ball') drawDodgeball(shot.x, shot.y);
+    else if (shot.kind === 'slop') { fillRect(shot.x - 1, shot.y + 1, 11, 7, '#6a8a3a'); fillRect(shot.x + 1, shot.y - 1, 7, 11, '#6a8a3a'); fillRect(shot.x + 2, shot.y + 2, 3, 3, '#b8d070'); }
+    else if (shot.kind === 'puddle') { fillRect(shot.x + 3, shot.y, shot.w - 6, 4, '#6a8a3a'); fillRect(shot.x, shot.y + 2, shot.w, 2, '#6a8a3a'); fillRect(shot.x + 8 + frameCount % 20 / 2, shot.y - 2, 2, 2, '#b8d070'); }
+    else { ctx.fillStyle = '#1a1026'; ctx.beginPath(); ctx.arc(shot.x + 4, shot.y + 4, 6, 0, 7); ctx.fill(); fillRect(shot.x + 3, shot.y + 3, 3, 3, '#ff3b3b'); }
+  }
 }
 
 // Panthers burst in from off screen on the right and race to the left, leaping as they reach Kith.
@@ -2214,10 +2624,12 @@ function makePyramid([column, row], number) {
 function updateZombies() {
   updatePyramids();
   updatePoms();
+  updateEnemyShots();
   updatePantherQueue();
   for (const zombie of zombies) {
     if (zombie.health <= 0) continue;
     if (zombie.isPanther) { updatePanther(zombie); continue; }
+    if (ENEMIES[zombie.kind]) { updateStageEnemy(zombie); continue; }
     if (zombie.pyramid) {   // holding the pose
       if (!player.invincibleTimer && overlaps(player, zombie)) hurtPlayer(zombie.x);
       continue;
@@ -3633,7 +4045,7 @@ const MAP_ROOMS = {
   0: [2, 4], 1: [3, 4], 21: [4, 4], 36: [6, 4], 35: [7, 4], 29: [9, 4], 42: [10, 4], 23: [11, 4], 24: [12, 4], 30: [13, 4], 31: [14, 4],
   34: [7, 5], 44: [8, 5], 27: [9, 5], 33: [10, 5], 26: [11, 5], 25: [12, 5], 43: [13, 5], 32: [14, 5],
   47: [14, 6], 48: [15, 6], 49: [16, 6],
-  50: [9, 6], 51: [5, 0]
+  50: [9, 6], 51: [5, 0], 52: [6, 0], 53: [7, 0], 54: [8, 0]
 };
 // The game remembers something about every room entered (and saves it), so that doubles as the visit list.
 const hasVisited = area => Boolean(savedAreas[area]);
@@ -3795,7 +4207,7 @@ function drawText(words, y, color = '#f4f0e6', size = 8) {
 function drawHallBackground(cameraX, cameraY) {
   const [wallColor, lockerColor] = AREAS[currentArea].colors;
   fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, wallColor);
-  const isShaft = AREAS[currentArea].style === 'shaft';
+  const isShaft = ['shaft', 'clockwork'].includes(AREAS[currentArea].style);
   if (AREAS[currentArea].isStairwell || isShaft) {   // bare brickwork; stairwells also have narrow red windows
     for (let y = -(cameraY % 12); y < SCREEN_HEIGHT; y += 12) {
       fillRect(0, y, SCREEN_WIDTH, 1, '#27223a');
@@ -3966,7 +4378,7 @@ function drawTiles(cameraX) {
       } else if (tileType === WALL) {
         fillRect(x, y, 16, 16, '#5c4668'); fillRect(x, y, 16, 3, '#a98bb0');
         fillRect(x, y + 15, 16, 1, '#2b1b3a'); fillRect(x + (row % 2 ? 4 : 11), y + 3, 1, 12, '#2b1b3a');
-      } else if (tileType === PLATFORM) {
+      } else if (tileType === PLATFORM && AREAS[currentArea].style !== 'clockwork') {
         fillRect(x, y, 16, 6, '#c98a4b'); fillRect(x, y, 16, 2, '#f2c178'); fillRect(x + 2, y + 6, 2, 4, '#565a6e');
       } else if (tileType === GATE && column !== 60) {   // column 60 is drawn by drawDoor
         fillRect(x, y, 16, 16, PALETTE.k);
@@ -4287,6 +4699,19 @@ function drawCrate(x, height, size) {
   box(x + 2, height + size / 2 + 2, size - 4, 4, '#6b3a22');
 }
 const ROOM_PROPS = {
+  clockwork() {
+    // Three depths of wheels behind the climb, the farther ones dimmer and slower. Neighbours turn against each other.
+    // Each is [across, down, radius].
+    const layers = [
+      {metal: '#3a2d33', speed: 1 / 420, wheels: [[40,40,22],[150,30,30],[300,45,18],[440,60,28],[110,200,26],[240,230,34],[350,170,20],
+        [30,240,18],[200,350,22],[455,345,24],[110,400,30],[300,420,26],[190,500,34],[40,520,24],[445,560,30],[250,590,20],[120,610,28],[380,650,24]]},
+      {metal: '#42322f', speed: 1 / 300, wheels: [[230,130,30],[390,100,24],[190,270,26],[300,300,38],[20,150,34],[390,390,28],
+        [250,470,30],[140,550,22],[450,200,32],[340,540,26]]},
+      {metal: '#4d3a32', speed: 1 / 220, wheels: [[70,560,58],[390,470,74],[60,320,44],[420,250,52],[130,120,40],[330,640,46]]}];
+    for (const {metal, speed, wheels} of layers) wheels.forEach(([x, y, radius], index) =>
+      drawWheel(x, y, radius, frameCount * speed * (index % 2 ? -1 : 1), metal, '#2e2430'));
+    if (currentArea === 54) drawClockFace(240, 92, 74);
+  },
   basement() {
     for (const height of [150, 118]) { box(0, height, 640, 10, '#6a6f86'); box(0, height, 640, 3, '#aab0c8'); }   // long pipes
     for (let x = 60; x < 640; x += 130) { box(x, 118, 10, 118, '#565a6e'); box(x - 4, 66, 18, 6, '#d8344a'); }      // risers and valves
@@ -4441,6 +4866,111 @@ const ROOM_PROPS = {
     box(90, 110, 30, 110, '#8a90a8'); for (const height of [102, 66, 30]) box(100, height, 10, 3, '#1a1026');                             // filing cabinet
   }
 };
+// A flat cog seen face on: a toothed rim, four spokes and a hub.
+function drawWheel(x, y, radius, turn, metal, hollow) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(turn);
+  ctx.fillStyle = metal;
+  for (let tooth = 0; tooth < 12; tooth++) { ctx.rotate(Math.PI / 6); ctx.fillRect(-5, -radius - 7, 10, 10); }
+  ctx.beginPath(); ctx.arc(0, 0, radius, 0, 7); ctx.fill();
+  ctx.fillStyle = hollow; ctx.beginPath(); ctx.arc(0, 0, radius * 0.72, 0, 7); ctx.fill();
+  ctx.fillStyle = metal;
+  for (let spoke = 0; spoke < 2; spoke++) { ctx.fillRect(-4, -radius * 0.8, 8, radius * 1.6); ctx.rotate(Math.PI / 2); }
+  ctx.beginPath(); ctx.arc(0, 0, radius * 0.2, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+// The tower's clock, seen from inside so its numbers run backwards.
+function drawClockFace(x, y, radius) {
+  ctx.fillStyle = PALETTE.k; ctx.beginPath(); ctx.arc(x, y, radius + 8, 0, 7); ctx.fill();
+  ctx.fillStyle = '#d8cfae'; ctx.beginPath(); ctx.arc(x, y, radius, 0, 7); ctx.fill();
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = PALETTE.k;
+  for (let hour = 0; hour < 12; hour++) { ctx.rotate(Math.PI / 6); ctx.fillRect(-2, -radius + 4, 4, hour % 3 === 2 ? 16 : 8); }
+  for (const [length, width, speed] of [[radius * 0.55, 6, 1 / 2400], [radius * 0.82, 3, 1 / 200]]) {
+    ctx.save(); ctx.rotate(-frameCount * speed * Math.PI * 2); ctx.fillRect(-width / 2, -length, width, length + 8); ctx.restore();
+  }
+  ctx.restore();
+}
+
+// The platforms of the clock rooms are cogs, taking turns: upright ones like those on the back wall,
+// whose round rim is what Kith stands on, and flat ones (seen side on) that carry him round as they turn.
+const UPRIGHT_COG_SPEED = 1 / 60;  // radians a frame: the rim carries its rider at under half walking pace
+const FLAT_COG_SPEED = 1 / 40;    // radians a frame, for both the cog and whoever rides it
+const FLAT_COG_REACH = 28;        // the widest circle a rider is swung through
+function clockCogs() {
+  if (AREAS[currentArea].style !== 'clockwork') return [];
+  return AREAS[currentArea].platforms.map(([first, last, row], index) => {
+    const halfWidth = (last - first + 1) * TILE_SIZE / 2;
+    // Wide platforms stay flat: an upright wheel that size would be a hill.
+    const isUpright = index % 2 === 0 && halfWidth <= 40;
+    // An upright cog stands a little proud of its row, so the jump off its curve is an easy one.
+    return {index, isUpright, halfWidth, middle: first * TILE_SIZE + halfWidth, top: row * TILE_SIZE - (isUpright ? 8 : 0),
+      radius: halfWidth + 6, direction: index % 4 < 2 ? 1 : -1};
+  });
+}
+
+function drawGearPlatforms() {
+  for (const {isUpright, halfWidth, middle, top, radius, direction} of clockCogs()) {
+    if (isUpright) {
+      drawWheel(middle, top + radius, radius - 6, frameCount * UPRIGHT_COG_SPEED * direction, '#c9a04a', '#5a4020');
+      continue;
+    }
+    const turn = frameCount * FLAT_COG_SPEED * direction;
+    fillRect(middle - 3, top + 8, 6, 14, '#565a6e');   // axle
+    const oval = (drop, across, down, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(middle, top + drop, across, down, 0, 0, 7); ctx.fill(); };
+    const teeth = Math.round(halfWidth / 3);
+    for (let tooth = 0; tooth < teeth; tooth++) {
+      const angle = turn + tooth / teeth * Math.PI * 2;
+      fillRect(middle + Math.cos(angle) * (halfWidth - 1) - 3, top + 3 + Math.sin(angle) * 5, 6, 6, '#8a6a2a');
+    }
+    oval(8, halfWidth - 1, 5, '#6b4a20');   // the thickness of the wheel
+    oval(4, halfWidth - 1, 5, '#c9a04a');
+    for (let spoke = 0; spoke < 5; spoke++) {
+      const angle = turn + spoke / 5 * Math.PI * 2;
+      fillRect(middle + Math.cos(angle) * halfWidth * 0.6 - 2, top + 3 + Math.sin(angle) * 3, 4, 2, '#6b4a20');
+    }
+    fillRect(middle - halfWidth + 3, top, halfWidth * 2 - 6, 2, '#f2d078');   // bright top edge
+  }
+}
+
+// Runs after Kith has moved: stands him on upright cogs and swings him round on flat ones.
+function rideCogs(previousFootY) {
+  const cogs = clockCogs();
+  let centre = player.x + player.w / 2;
+  const wasOn = player.cogIndex;
+  player.cogIndex = null; player.spinView = null;
+  // The rim of an upright cog takes him round with it, and off the side if he just stands there.
+  const ridden = cogs.find(cog => cog.isUpright && cog.index === wasOn);
+  if (ridden && player.vy >= 0) {
+    const lean = Math.asin(Math.max(-1, Math.min(1, (centre - ridden.middle) / ridden.radius)));
+    player.x += ridden.radius * (Math.sin(lean + UPRIGHT_COG_SPEED * ridden.direction) - Math.sin(lean));
+  }
+  centre = player.x + player.w / 2;   // the rim may just have moved him
+  for (const cog of cogs) {
+    const offset = centre - cog.middle;
+    if (!cog.isUpright || Math.abs(offset) > cog.radius * 0.9 || player.vy < 0 || player.dropTimer) continue;
+    const surface = cog.top + cog.radius - Math.sqrt(cog.radius ** 2 - offset ** 2), footY = player.y + player.h;
+    const isLanding = previousFootY <= surface + 1 && footY >= surface;
+    const isWalking = wasOn === cog.index && Math.abs(footY - surface) < 6;   // follows the curve up and down
+    if (isLanding || isWalking) { player.y = surface - player.h; player.vy = 0; player.onGround = true; player.cogIndex = cog.index; }
+  }
+  const flat = player.onGround && player.cogIndex === null && cogs.find(cog => !cog.isUpright
+    && Math.abs(player.y + player.h - cog.top) < 1 && Math.abs(centre - cog.middle) < cog.halfWidth + 6);
+  if (!flat) { player.spin = null; return; }
+  // Where he is on the turning circle. Walking, or stepping aboard, picks a new spot.
+  if (!player.spin || player.spin.index !== flat.index || player.vx || player.dashTimer) {
+    const offset = centre - flat.middle, reach = Math.max(14, Math.min(FLAT_COG_REACH, Math.abs(offset)));
+    player.spin = {index: flat.index, reach, angle: Math.acos(Math.max(-1, Math.min(1, offset / reach)))};
+    return;
+  }
+  const {spin} = player, before = Math.cos(spin.angle);
+  spin.angle += FLAT_COG_SPEED * flat.direction;
+  player.x += (Math.cos(spin.angle) - before) * spin.reach;
+  // He turns with it: side on while crossing the middle, front or back at either end.
+  if (Math.abs(Math.cos(spin.angle)) > 0.7) player.spinView = Math.cos(spin.angle) * flat.direction > 0 ? 'front' : 'back';
+  else player.facing = -Math.sin(spin.angle) * flat.direction > 0 ? 1 : -1;
+}
+
 function drawRoomProps() {
   const draw = ROOM_PROPS[AREAS[currentArea].style];
   if (draw) draw();
@@ -4550,6 +5080,7 @@ function drawCharacters() {
       if (zombie.hurtTimer) { zombie.hurtTimer--; fillRect(zombie.x, zombie.y + zombie.h - 8, 24, 8, '#8fc26a'); }
     } else if (zombie.hurtTimer % 4 >= 2) continue;   // flicker when hurt
     else if (zombie.isPanther) drawPanther(zombie);
+    else if (ENEMIES[zombie.kind]) drawStageEnemy(zombie);
     else {
       const pose = Math.abs(zombie.vx) > 0.1 ? walkPose(10) : 0;   // zombies shuffle slower than Kith runs
       const isShaking = zombie.shakeTimer || zombie.pyramid;
@@ -4583,6 +5114,10 @@ function drawCharacters() {
   else if (player.invincibleTimer % 8 < 4 && isPantherForm())
     // Same feet and middle as Kith, drawn as one of the school panthers.
     drawPanther({x: player.x + player.w / 2 - 20, y: player.y + player.h - 24, w: 40, h: 24, facing: player.facing, onGround: player.onGround});
+  else if (player.spinView && !player.whipTimer && player.invincibleTimer % 8 < 4) {   // turning on a flat cog
+    const image = (player.spinView === 'front' ? frontImages : backImages)[progress.outfit];
+    ctx.drawImage(image, player.x + player.w / 2 - image.width * 0.75, player.y + player.h - image.height * 2, image.width * 1.5, image.height * 2);
+  }
   else if (player.invincibleTimer % 8 < 4) {
     let frame = 0;
     if (!player.onGround) frame = 2;
@@ -5450,7 +5985,7 @@ function drawFrame() {
   if (currentArea === 0) drawWoods(); else if (currentArea === 1) drawCafeteria(); else if (currentArea === 2) { drawArtWing(); drawArtRoom(); } else if (currentArea === 13) drawMusicRoom(); else if (currentArea === 19) drawLockerRoom();
   drawRoomProps();
   drawPosters();
-  drawTiles(cameraX); if (currentArea === 1) drawCeilingGap(); drawFloorGap(); drawDoor(); drawExitDoors(); drawNpcs(); drawCheckoutDesk(); drawDrag(); drawItems(); drawCharacters(); drawPoms(); drawWeakening(); drawNightmare(); drawExtras(); drawShards(); drawDamageNumbers();
+  drawGearPlatforms(); drawTiles(cameraX); if (currentArea === 1) drawCeilingGap(); drawFloorGap(); drawDoor(); drawExitDoors(); drawNpcs(); drawCheckoutDesk(); drawDrag(); drawItems(); drawCharacters(); drawPoms(); drawEnemyShots(); drawWeakening(); drawNightmare(); drawExtras(); drawShards(); drawDamageNumbers();
   ctx.restore();
   if (gameState === 'dead') { drawDeathScreen(); return; }   // covers everything, interface included
   if (gameState === 'saving') drawSaveLighting(cameraX, cameraY);
