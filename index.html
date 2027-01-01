@@ -355,7 +355,8 @@ function drawMop(janitor) {
 }
 
 // Height in pixels of each kind of zombie. Staff (faculty and janitors) are the tall, tough ones.
-const ZOMBIE_HEIGHTS = {student: 40, cheerleader: 40, jock: 46, faculty: 60, janitor: 60};
+// Cheerleaders stand as tall as Kith is drawn.
+const ZOMBIE_HEIGHTS = {student: 40, cheerleader: 48, jock: 46, faculty: 60, janitor: 60};
 const STUDENT_KINDS = ['student', 'cheerleader', 'jock'];
 // Every third zombie is staff. The area number shifts the mix so that rooms differ.
 const zombieKind = (area, index) => index % 3 === 2
@@ -672,15 +673,17 @@ const AREAS = {
       doors: [{column: 1, floor: 21, to: 27, ...atColumn(43, 21), label: 'AUDITORIUM'},
               {column: 48, floor: 21, to: 26, ...atColumn(4, 21), label: 'NURSE'}]},
   // The auditorium, entered from the back. Seating climbs the right wall; the stage is on the left.
-  27: {width: 50, style: 'auditorium', colors: ['#3a1a26', '#3a1a26'], platforms: [[4,17,18],[31,37,18],[36,42,15],[41,48,12]],
+  27: {width: 50, style: 'auditorium', colors: ['#3a1a26', '#3a1a26'], ceiling: true, gap: [19, 26], stairsUp: 50,
+      // The stage and the raked seats, then the climb to the gap in the ceiling.
+      platforms: [[4,17,18],[31,37,18],[36,42,15],[41,48,12], ...zigzag(19, 23, 18, 12)],
       zombies: [[18,21],[22,21],[26,21],[30,21],[36,21]], lamps: [[5,21],[20,21],[31,21],[44,21]],
       doors: [{column: 1, floor: 21, to: 34, ...atColumn(43, 21), label: 'LOCKERS'},
-              {column: 21, floor: 21, to: 50, ...atColumn(4, 21), label: 'DRESSING'},
               {column: 48, floor: 21, to: 33, ...atColumn(4, 21), label: 'LOCKERS'}]},
-  // The drama club's dressing room, below the auditorium. The cape waits at the far end.
+  // The drama club's dressing room, above the auditorium. The cape waits at the far end.
   50: {width: 48, style: 'dressing', colors: ['#4a2a44', '#4a2a44'], platforms: [[17,21,18],[30,34,18]],
       zombies: [[14,21],[22,21],[28,21],[35,21]], lamps: [[7,21],[19,21],[32,21],[41,21]],
-      doors: [{column: 1, floor: 21, to: 27, ...atColumn(24, 21), label: 'AUDITORIUM'}]},
+      // The hole in the floor drops back to the auditorium; Kith comes up just to the right of it.
+      stairsDown: {to: 27, column: 14, hole: [2, 5]}, entry: {column: 7, row: 21}},
   // The hall beyond the auditorium. Its ceiling gap leads up to the principal.
   34: {width: 50, ceiling: true, gap: [8, 15], stairsUp: 35, colors: ['#402a2a', '#4a5a8a'],
       platforms: zigzag(8, 12, 18, 12),
@@ -788,7 +791,10 @@ function loadArea(number) {
     fillTiles(area.gap[0], 6, area.gap[1], 7, EMPTY);   // gap up to the stairwell
   }
   if (area.floorGap) fillTiles(area.floorGap[0], rows - 2, area.floorGap[1], rows - 1, EMPTY);   // hole to the basement
-  if (area.stairsDown) fillTiles(23, rows - 2, 26, rows - 1, EMPTY);   // hole back down
+  if (area.stairsDown) {   // hole back down, on the right of a stairwell unless the area says otherwise
+    const [first, last] = area.stairsDown.hole || [23, 26];
+    fillTiles(first, rows - 2, last, rows - 1, EMPTY);
+  }
   if (number === 1) {
         fillTiles(1, 6, 59, 7, WALL);    // low ceiling over the first platforms...
     fillTiles(18, 6, 21, 7, EMPTY);  // ...with a gap leading to the art wing
@@ -812,7 +818,7 @@ function loadArea(number) {
   pantherQueue = (area.panthers || []).map(([column], index) => ({triggerX: column * TILE_SIZE - PANTHER_TRIGGER, delay: 40 + index * 40}));
   moveEnemiesFromDoors(area);
   if (isMeetingPending(number)) { zombies = []; pantherQueue = []; }   // Ken is waiting: nothing else is here
-  itemDrops = savedAreas[number].itemDrops.filter(drop => !SECONDARIES[drop.id]);   // dropped secondaries don't stay
+  itemDrops = [];   // nothing dropped stays behind; one-of-a-kind finds are put back below
   lamps = area.lamps.map(([column, row]) => ({x: column * TILE_SIZE + 4, y: row * TILE_SIZE - (number === 0 || area.isStairwell ? 70 : row === 21 ? 90 : 60), w: 10, h: 16, isBroken: false}));
   if (number === 49 && !progress.ownedOutfits.includes('letterman') && !itemDrops.some(drop => drop.id === 'letterman'))
     itemDrops.push({id: 'letterman', x: 20 * TILE_SIZE, y: 316, w: 10, h: 12, vx: 0, vy: 0});
@@ -822,6 +828,7 @@ function loadArea(number) {
   doorOpenAmount = 0; isDoorOpening = false;
   dragScene = null;
   exitDoors = (area.doors || []).map(door => ({...door, open: 0}));
+  philosophyBooks = number === 8 && progress.booksOffered && !progress.hasPhilosophy ? {x: 29 * TILE_SIZE, y: 316, w: 14, h: 12, vx: 0, vy: 0} : null;
   // If the artist was beaten but her shoes were left behind, they are still waiting.
   // The same goes for Big Money's socks.
   gripTape = number === 20 && defeatedBosses.has(20) && !progress.hasGripTape ? {x: 14 * TILE_SIZE, y: 316, w: 12, h: 10, vx: 0, vy: 0} : null;
@@ -849,7 +856,7 @@ function placeFoundOutfits() {
 
 // Travels between areas, keeping health and ammo.
 function changeArea(number, x, y) {
-  savedAreas[currentArea].itemDrops = itemDrops;
+  savedAreas[currentArea].itemDrops = [];   // whatever is on the floor is gone once he leaves
   loadArea(number);
   Object.assign(player, {x, y, vx: 0, vy: 0, invincibleTimer: 60, whipTimer: 0, dashTimer: 0, lastTap: null});
   camera = {x: Math.max(0, Math.min(rightmostCamera(), x - 230)), y: cameraHeight()};
@@ -864,8 +871,8 @@ function resetBoss() {
   boss = {direction: -1, kind: currentArea === 20 ? 'stitch' : currentArea === 1 ? 'crowe' : currentArea === 13 ? 'money' : currentArea === 36 ? 'neitz' : 'artist', x: (ARENAS[currentArea]?.bossColumn || 0) * TILE_SIZE, y: 21 * TILE_SIZE - 80, w: 48, h: 80, vx: 0, vy: 0,
     state: isDefeated ? 'dead' : 'waiting', timer: 0, health: isDefeated ? 0 : 160, hurtTimer: 0, lastWhipId: 0};
   if (boss.kind === 'stitch') Object.assign(boss, {w: 48, h: 56, y: 21 * TILE_SIZE - 56, health: isDefeated ? 0 : STITCH_HEALTH});
-  if (boss.kind === 'neitz') Object.assign(boss, {w: 34, h: 58, y: 21 * TILE_SIZE - 58, health: isDefeated ? 0 : NEITZ_HEALTH});
-  boss.maxHealth = boss.kind === 'stitch' ? STITCH_HEALTH : boss.kind === 'neitz' ? NEITZ_HEALTH : 160;
+  if (boss.kind === 'neitz') Object.assign(boss, {w: 34, h: 58, y: 21 * TILE_SIZE - 58, health: isDefeated ? 0 : NEITZ_UNSHAKEN.health, isWeakened: false});
+  boss.maxHealth = boss.kind === 'stitch' ? STITCH_HEALTH : boss.kind === 'neitz' ? NEITZ_UNSHAKEN.health : 160;
   books = [];
   paintBlobs = [];
   fleas = [];   // Lil' Bill and Small Change only appear once the fight starts
@@ -941,6 +948,62 @@ const TRACKS = {
     guitar: '.',
     lead:   'C5 . E5 . G5 . B5 . A5 . . . F5 . . . G5 . . . C6 . . . . . . . . . . . . . . . . . . .',
     drums:  '.'},
+  // The epilogue's song: sixteen bars, one per line. Melody alone at first, then the guitar, then the drums.
+  ending: {bpm: 80, noteLength: {guitar: 14, lead: 3.5},
+    guitar: [
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      'C3 . . . . . . . . . . . . . . .',
+      'G2 . . . . . . . . . . . . . . .',
+      'F2 . . . . . . . . . . . . . . .',
+      'G2 . . . . . . . . . . . . . . .',
+      'A2 . . . . . . . . . . . . . . .',
+      'F2 . . . . . . . . . . . . . . .',
+      'C3 . . . . . . . . . . . . . . .',
+      'G2 . . . . . . . . . . . . . . .',
+      'F2 . . . . . . . . . . . . . . .',
+      'G2 . . . . . . . . . . . . . . .',
+      'C3 . . . . . . . . . . . . . . .',
+      'C3 . . . . . . . . . . . . . . .',
+    ].join(' '),
+    lead: [
+      'E5 . . . G5 . . . C6 . . . B5 . G5 .',
+      'D5 . . . G5 . . . B5 . . . A5 . G5 .',
+      'C5 . . . E5 . . . A5 . . . G5 . E5 .',
+      'F5 . . . A5 . . . G5 . . . . . . .',
+      'E5 . G5 . C6 . . . D6 . C6 . B5 . . .',
+      'D6 . . . B5 . G5 . A5 . B5 . D6 . . .',
+      'C6 . . . A5 . F5 . A5 . . . C6 . . .',
+      'B5 . . . . . . . D6 . . . G5 . . .',
+      'E6 . . . . . C6 . A5 . . . C6 . E6 .',
+      'F6 . . . E6 . C6 . A5 . . . . . . .',
+      'E6 . . . D6 . C6 . G5 . . . C6 . . .',
+      'D6 . . . . . B5 . G5 . A5 . B5 . D6 .',
+      'C6 . . . F5 . A5 . C6 . . . F6 . . .',
+      'E6 . . . D6 . . . B5 . . . D6 . . .',
+      'C6 . . . . . . . G5 . . . E5 . . .',
+      'C6 . . . . . . . . . . . . . . .',
+    ].join(' '),
+    drums: [
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+      'K . . . . . . . S . . . . . . .',
+      'K . . . . . . . S . . . . . . .',
+      'K . . . . . . . S . . . . . . .',
+      'K . . . . . . . S . . . . . . .',
+      'K . H . S . H . K . H . S . H .',
+      'K . H . S . H . K . H . S . H .',
+      'K . . . . . . . . . . . . . . .',
+      '. . . . . . . . . . . . . . . .',
+    ].join(' ')},
   // A slow, sad phrase over the death screen.
   death: {bpm: 60, noteLength: {guitar: 1, lead: 6},
     guitar: '.',
@@ -1053,10 +1116,11 @@ function playDrum(kind, startTime) {
 
 function wantedTrack() {
   if (['title', 'choose', 'win'].includes(gameState)) return 'title';
-  if (gameState === 'saving' || gameState === 'epilogue') return 'save';
+  if (gameState === 'saving') return 'save';
+  if (gameState === 'epilogue') return 'ending';
   if (gameState === 'dead') return 'death';
   if (player.riffTimer) return 'speaker';
-  return ['transforming', 'hover', 'swoop'].includes(boss.state) ? 'boss' : 'play';
+  return ['transforming', 'weakening', 'hover', 'swoop'].includes(boss.state) ? 'boss' : 'play';
 }
 
 // Called every frame. Notes are queued slightly ahead of time so the rhythm stays steady.
@@ -1129,7 +1193,7 @@ function moveActor(actor) {
 // Occasionally leaves a weapon or clothing Kith doesn't have yet. Luck helps,
 // and the 40th kill in a row without a drop always leaves one.
 function rollItemDrop(zombie) {
-  const lying = Object.values(savedAreas).flatMap(area => area.itemDrops).concat(itemDrops).map(drop => drop.id);
+  const lying = itemDrops.map(drop => drop.id);
   const missing = Object.keys(WEAPONS).filter(id => !ownedWeapons.includes(id))
     .concat(Object.keys(OUTFITS).filter(id => !progress.ownedOutfits.includes(id)))
     .filter(id => !lying.includes(id) && !(WEAPONS[id] || OUTFITS[id]).shopOnly && !OUTFITS[id]?.foundOnly);
@@ -1472,46 +1536,102 @@ const PRINCIPAL_TALK = [
   {speaker: 'KITH', lines: ['What does that make you?!']},
   {speaker: 'MR NEITZ', lines: ['Me? I am nothing,', 'EVERYTHING is nothing!']}
 ];
-const NEITZ_HEALTH = 320, MORPH_FRAMES = 130;
+const MORPH_FRAMES = 130, WEAKEN_FRAMES = 260;
+// Shadow Neitz is all but unbeatable until the library books shake his resolve.
+//   health; damage from touching him and from a book; most books at once; frames between books;
+//   book speed; and how fast he sweeps across the office. The "enraged" values apply below half health.
+const NEITZ_UNSHAKEN = {health: 4000, touch: 80, book: 60, books: 12, enragedBooks: 16, wait: 16, enragedWait: 10,
+  bookSpeed: 4.6, enragedBookSpeed: 5.4, sweep: 2.2, enragedSweep: 2.8};
+const NEITZ_WEAKENED = {health: 320, touch: BOSS_DAMAGE, book: PROJECTILE_DAMAGE, books: 4, enragedBooks: 6, wait: 58, enragedWait: 36,
+  bookSpeed: 2.4, enragedBookSpeed: 3.2, sweep: 1, enragedSweep: 1.5};
+const neitzPower = () => boss.isWeakened ? NEITZ_WEAKENED : NEITZ_UNSHAKEN;
 const BOOK_WAIT = 45;   // frames a book spins in place before it flies at Kith
 const BOOK_COLORS = ['#7a2f3a', '#2f6b3a', '#3656a8', '#6b3a22'];
 let books = [];
+let philosophyBooks = null;   // Mrs Stallets' books, while they lie waiting to be picked up
 
 // Like Death in Castlevania: he drifts about in the air while weapons appear around the room
 // and fly at Kith. The books can be knocked out of the air.
 function updateNeitz() {
   const isEnraged = boss.health <= boss.maxHealth / 2;
   if (boss.state === 'transforming') {
-    if (boss.timer <= 0) { boss.state = 'hover'; boss.timer = 60; boss.drift = 0; }
+    if (boss.timer > 0) return;
+    if (progress.hasPhilosophy) { boss.state = 'weakening'; boss.timer = WEAKEN_FRAMES; }
+    else { boss.state = 'hover'; boss.timer = 60; boss.drift = 0; }
     return;
   }
+  if (boss.state === 'weakening') { updateWeakening(); return; }
   if (boss.state !== 'hover') return;
+  const power = neitzPower();
   // Sweeps from side to side of the office, dipping low enough to be hit.
-  boss.drift += isEnraged ? 1.5 : 1;
+  boss.drift += isEnraged ? power.enragedSweep : power.sweep;
   const middle = (arenaLeft() + arenaRight()) / 2 - boss.w / 2;
   const targetX = middle + Math.sin(boss.drift / 110) * 150;
   const targetY = 240 + Math.sin(boss.drift / 47) * 44;
   boss.x += (targetX - boss.x) * 0.03;
   boss.y += (targetY - boss.y) * 0.05;
-  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, BOSS_DAMAGE);
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, power.touch);
   if (boss.timer <= 0) {
-    boss.timer = isEnraged ? 36 : 58;
-    if (books.length < (isEnraged ? 6 : 4)) summonBook();
+    boss.timer = isEnraged ? power.enragedWait : power.wait;
+    if (books.length < (isEnraged ? power.enragedBooks : power.books)) summonBook();
   }
   for (const book of books) {
     book.timer++;
     if (book.timer === BOOK_WAIT) {   // takes aim once, then flies straight
       const dx = player.x + player.w / 2 - (book.x + book.w / 2), dy = player.y + player.h / 2 - (book.y + book.h / 2);
-      const speed = (isEnraged ? 3.2 : 2.4) / (Math.hypot(dx, dy) || 1);
+      const speed = (isEnraged ? power.enragedBookSpeed : power.bookSpeed) / (Math.hypot(dx, dy) || 1);
       book.vx = dx * speed; book.vy = dy * speed;
       playNoise(0.12, 0.25, 1600, 700);   // pages riffling
     }
     book.x += book.vx; book.y += book.vy;
     // Harmless while still appearing.
-    if (book.timer > 15 && !player.invincibleTimer && overlaps(player, book)) { hurtPlayer(book.x, PROJECTILE_DAMAGE); book.isGone = true; }
+    if (book.timer > 15 && !player.invincibleTimer && overlaps(player, book)) { hurtPlayer(book.x, power.book); book.isGone = true; }
     if (book.x < -30 || book.x > arenaRight() + 30 || book.y < -30 || book.y > 21 * TILE_SIZE) book.isGone = true;
   }
   books = books.filter(book => !book.isGone);
+}
+
+// Kith rises into the air, the library books circle him and lightning strikes Neitz.
+const LIGHTNING_MOMENTS = [200, 140, 90, 50];   // values of boss.timer at which a bolt strikes
+function updateWeakening() {
+  if (LIGHTNING_MOMENTS.includes(boss.timer)) { playNoise(1.1, 0.9, 900, 60); playBeep(60, 0.7, 'sawtooth'); }
+  if (boss.timer > 0) return;
+  Object.assign(boss, {state: 'hover', timer: 90, drift: 0, isWeakened: true,
+    health: NEITZ_WEAKENED.health, maxHealth: NEITZ_WEAKENED.health});
+  showMessage('His resolve seems weakened.');
+}
+
+function drawWeakening() {
+  if (boss.kind !== 'neitz' || boss.state !== 'weakening') return;
+  const elapsed = WEAKEN_FRAMES - boss.timer;
+  const middleX = player.x + player.w / 2, middleY = player.y + player.h / 2;
+  // The three books orbit him, smaller as they pass behind. They spiral out from his chest at the start.
+  const reach = Math.min(1, elapsed / 50);
+  for (let index = 0; index < 3; index++) {
+    const angle = elapsed / 13 + index * Math.PI * 2 / 3, isBehind = Math.sin(angle) < 0;
+    const x = middleX + Math.cos(angle) * 38 * reach, y = middleY + Math.sin(angle) * 13 * reach;
+    const scale = isBehind ? 0.7 : 1;
+    // Behind him, a book is hidden where it would cross his body.
+    if (isBehind && Math.abs(x - middleX) < 12) continue;
+    ctx.save();
+    ctx.translate(x, y); ctx.scale(scale, scale);
+    ctx.fillStyle = 'rgba(255,240,168,.35)'; ctx.beginPath(); ctx.arc(0, 0, 11, 0, 7); ctx.fill();
+    fillRect(-7, -8, 14, 16, PALETTE.k); fillRect(-6, -7, 12, 14, BOOK_COLORS[index]); fillRect(3, -6, 2, 12, '#f4f0e6'); fillRect(-4, -4, 5, 2, '#f2c14e');
+    ctx.restore();
+  }
+  // Lightning: a jagged bolt from the ceiling into him, and a brief flash over the room.
+  for (const moment of LIGHTNING_MOMENTS) {
+    const age = moment - boss.timer;
+    if (age < 0 || age > 16) continue;
+    const targetX = boss.x + boss.w / 2, targetY = boss.y + boss.h / 2;
+    for (const [color, width] of [['#7ec8ff', 6], ['#ffffff', 2]]) {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.moveTo(targetX + 30, camera.y);
+      for (let step = 1; step <= 6; step++)
+        ctx.lineTo(targetX + (step === 6 ? 0 : ((moment + step * 37) % 44) - 22), camera.y + (targetY - camera.y) * step / 6);
+      ctx.stroke();
+    }
+    fillRect(camera.x, camera.y, SCREEN_WIDTH, SCREEN_HEIGHT, 'rgba(220,235,255,' + 0.5 * (1 - age / 16) + ')');
+  }
 }
 
 // A book appears somewhere in the upper air, never right on top of Kith.
@@ -1704,6 +1824,11 @@ function updateDash(isRooted) {
 
 // ---------- Update (60 times per second) ----------
 function updatePlayer() {
+  if (boss.kind === 'neitz' && boss.state === 'weakening') {   // he floats, out of the player's hands
+    Object.assign(player, {vx: 0, vy: 0, onGround: false, whipTimer: 0, dashTimer: 0, invincibleTimer: 0, isGliding: false});
+    player.y += (21 * TILE_SIZE - player.h - 56 + Math.sin(frameCount / 12) * 3 - player.y) * 0.05;
+    return;
+  }
   const moveDirection = (heldKeys.right ? 1 : 0) - (heldKeys.left ? 1 : 0);
   if (moveDirection && !player.whipTimer) player.facing = moveDirection;
   // An attack started on the ground roots Kith in place until it ends.
@@ -2076,6 +2201,18 @@ function updateProgress() {
       playBeep(990, 0.4);
     }
   }
+  if (philosophyBooks) {
+    philosophyBooks.vy = Math.min(philosophyBooks.vy + GRAVITY, MAX_FALL_SPEED);
+    moveActor(philosophyBooks);
+    if (philosophyBooks.onGround) {
+      philosophyBooks.vx = 0;
+      if (overlaps(player, philosophyBooks)) {   // only once they have landed, so they are seen to fly out
+        philosophyBooks = null; progress.hasPhilosophy = true;
+        showMessage('Got the library books!');
+        playBeep(990, 0.4);
+      }
+    }
+  }
   if (gripTape) {
     gripTape.vy = Math.min(gripTape.vy + GRAVITY, MAX_FALL_SPEED);
     moveActor(gripTape);
@@ -2100,8 +2237,10 @@ function updateProgress() {
   // A hall's ceiling gap leads up to its stairwell; the stairwell's floor hole leads back.
   const {stairsUp, stairsDown} = AREAS[currentArea];
   if (stairsUp && player.y < 125) {
-    changeArea(stairsUp, 14 * TILE_SIZE, 40 * TILE_SIZE - 40);
-    checkpoint = {area: stairsUp, x: 14 * TILE_SIZE, y: 40 * TILE_SIZE - 40};
+    const {column, row} = AREAS[stairsUp].entry || {column: 14, row: 40};   // where he comes out; stairwells are tall
+    const spot = {x: column * TILE_SIZE, y: row * TILE_SIZE - 40};
+    changeArea(stairsUp, spot.x, spot.y);
+    checkpoint = {area: stairsUp, ...spot};
     if (AREAS[stairsUp].isStairwell) showMessage('The stairwell. Climb!');
   } else if (stairsDown && player.y + player.h > (levelMap.length - 2) * TILE_SIZE + 16) {
     changeArea(stairsDown.to, stairsDown.column * TILE_SIZE, 296);
@@ -2193,7 +2332,8 @@ const ABILITIES = {
   kicks: {name: 'Lucky kicks', info: 'Double jump: Jump again in mid-air', isOwned: () => hasDoubleJump},
   socks: {name: 'Dash socks',  info: 'Air dash: double-tap in mid-air',    isOwned: () => progress.hasSocks},
   tape:  {name: 'Grip tape',   info: 'Wall jump: push into a wall, Jump', isOwned: () => progress.hasGripTape},
-  cape:  {name: 'Drama cape',  info: 'Glide: hold Jump while falling',     isOwned: () => progress.hasCape}
+  cape:  {name: 'Drama cape',  info: 'Glide: hold Jump while falling',     isOwned: () => progress.hasCape},
+  books: {name: 'Library books', info: 'Answers to meaninglessness',       isOwned: () => progress.hasPhilosophy}
 };
 // The instructions shown on the controls tab: [what it does, what to press].
 const CONTROLS = [['Move', 'Arrows or A D'], ['Dash', 'Tap a direction twice'], ['Jump', 'Space or Z'], ['Aim throws and whips up', 'Hold Up or W'], ['Drop down', 'Down + Jump'],
@@ -2401,14 +2541,14 @@ const NPCS = {
     dialogue: [
       {speaker: 'KEN', lines: ["You're crazy to go in there!"]},
       {speaker: 'KITH', lines: ['I just need to get to my locker,', 'I want my backpack.']}]},
-  melissa: {area: 2, x: 81 * TILE_SIZE, y: 296, w: 16, h: 40, isPresent: () => defeatedBosses.has(2) && (!progress.reunionDone || NPCS.melissa.isWalking),
+  brigette: {area: 2, x: 81 * TILE_SIZE, y: 296, w: 16, h: 40, isPresent: () => defeatedBosses.has(2) && (!progress.reunionDone || NPCS.brigette.isWalking),
     dialogue: [
-      {speaker: 'MELISSA', lines: ["It's nuts that you came here,", 'this place has gone crazy']},
+      {speaker: 'BRIGETTE', lines: ["It's nuts that you came here,", 'this place has gone crazy']},
       {speaker: 'KITH', lines: ["I'm just trying to get to my locker"]}]}
 };
-// What Melissa and Ken say when they find Kith after the art room fight.
+// What Brigette and Ken say when they find Kith after the art room fight.
 const REUNION_TALK = [
-  {speaker: 'MELISSA', lines: ["It's nuts that you came here,", 'this place has gone crazy']},
+  {speaker: 'BRIGETTE', lines: ["It's nuts that you came here,", 'this place has gone crazy']},
   {speaker: 'KEN', lines: ['I thought you bolted it home']},
   {speaker: 'KITH', lines: ['I thought you could use some help']},
   {speaker: 'KEN', lines: ['Oh my lucky kicks! You should take', 'them, Kith.']},
@@ -2448,8 +2588,16 @@ const BIG_MONEY_TALK = [
 NPCS.bigMoney = {area: 8, x: 21 * TILE_SIZE, y: 296, w: 16, h: 40, isPresent: () => !defeatedBosses.has(13), dialogue: BIG_MONEY_TALK};
 NPCS.lilBill = {area: 8, x: 23 * TILE_SIZE, y: 296, w: 16, h: 40, height: 0.8, isPresent: () => !defeatedBosses.has(13), dialogue: BIG_MONEY_TALK};
 NPCS.smallChange = {area: 8, x: 19 * TILE_SIZE, y: 296, w: 16, h: 40, height: 0.75, isPresent: () => !defeatedBosses.has(13), dialogue: BIG_MONEY_TALK};
+const STALLETS_TALK = [{speaker: 'MRS. STALLETS', lines: ["... I'm gonna have to pick up another", 'box, UGH.']}];
+const BOOKS_TALK = [
+  {speaker: 'KITH', lines: ["I'm trying to find information on", 'how to deal with the', 'meaninglessness of life.']},
+  {speaker: 'MRS. STALLETS', lines: ["Well, I've got Kierkegaard, Camus,", "and OH- here's one by Peterson.", 'People seem to get help from him.']}
+];
+// She has the books for him once every boss but Neitz is beaten.
+const OTHER_BOSS_ROOMS = [1, 2, 13, 20];
+const hasBooksToGive = () => !progress.booksOffered && !defeatedBosses.has(36) && OTHER_BOSS_ROOMS.every(number => defeatedBosses.has(number));
 NPCS.librarian = {area: 8, x: 31 * TILE_SIZE, y: 296, w: 16, h: 40, isPresent: () => true,
-  dialogue: [{speaker: 'MRS. STALLETS', lines: ["... I'm gonna have to pick up another", 'box, UGH.']}]};
+  get dialogue() { return hasBooksToGive() ? BOOKS_TALK : STALLETS_TALK; }};
 NPCS.neitz = {area: 10, x: 20 * TILE_SIZE, y: 296, w: 16, h: 40, height: 1.08, isPresent: () => !progress.neitzGone,
   dialogue: [{speaker: 'MR NEITZ', lines: ['You should go back now Kith. Your', 'backpack is meaningless. Everything is.']}]};
 NPCS.merchant = {area: 12, x: 20 * TILE_SIZE, y: 296, w: 16, h: 40, isPresent: () => true, isMerchant: true};
@@ -2550,7 +2698,7 @@ function resetWalkers() {
   glanceTimer = 0;
   Object.assign(NPCS.kenLocker, {x: 15 * TILE_SIZE, isWalking: false, faces: undefined});
   Object.assign(NPCS.ken, {x: 58 * TILE_SIZE, isWalking: false, faces: undefined});
-  Object.assign(NPCS.melissa, {x: 81 * TILE_SIZE, isWalking: false, faces: undefined, target: undefined});
+  Object.assign(NPCS.brigette, {x: 81 * TILE_SIZE, isWalking: false, faces: undefined, target: undefined});
   Object.assign(NPCS.kenInside, {x: 84 * TILE_SIZE, isWalking: false, faces: undefined});
 }
 
@@ -2574,10 +2722,10 @@ function updateWalkers() {
     ken.x -= KEN_LEAVE_SPEED;
     if (ken.x < camera.x - 40 || currentArea !== 0) ken.isWalking = false;
   }
-  // After the art room fight, Melissa and Ken come in from the right and start talking.
+  // After the art room fight, Brigette and Ken come in from the right and start talking.
   if (currentArea !== 2 || !defeatedBosses.has(2)) return;
   if (progress.reunionDone) {   // talk over: the two of them leave to the right
-    for (const walker of [NPCS.melissa, NPCS.kenInside]) {
+    for (const walker of [NPCS.brigette, NPCS.kenInside]) {
       if (!walker.isWalking) continue;
       walker.x += WALK_IN_SPEED;
       if (walker.x > Math.min(93 * TILE_SIZE, camera.x + SCREEN_WIDTH + 40)) walker.isWalking = false;
@@ -2585,25 +2733,25 @@ function updateWalkers() {
     return;
   }
   if (hasDoubleJump) { progress.reunionDone = true; return; }   // an older save that already has the sneakers
-  const melissa = NPCS.melissa, friend = NPCS.kenInside;
-  if (melissa.target === undefined) {
-    melissa.target = Math.max(64 * TILE_SIZE, Math.min(89 * TILE_SIZE, player.x + 70));
-    melissa.x = Math.min(92 * TILE_SIZE, camera.x + SCREEN_WIDTH + 10);
-    melissa.x = Math.max(melissa.x, melissa.target);
-    friend.x = melissa.x + 34;
-    Object.assign(melissa, {isWalking: true, faces: -1});
+  const brigette = NPCS.brigette, friend = NPCS.kenInside;
+  if (brigette.target === undefined) {
+    brigette.target = Math.max(64 * TILE_SIZE, Math.min(89 * TILE_SIZE, player.x + 70));
+    brigette.x = Math.min(92 * TILE_SIZE, camera.x + SCREEN_WIDTH + 10);
+    brigette.x = Math.max(brigette.x, brigette.target);
+    friend.x = brigette.x + 34;
+    Object.assign(brigette, {isWalking: true, faces: -1});
     Object.assign(friend, {isWalking: true, faces: -1});
   }
-  if (melissa.x > melissa.target) {
-    const step = Math.min(WALK_IN_SPEED, melissa.x - melissa.target);
-    melissa.x -= step; friend.x -= step;
+  if (brigette.x > brigette.target) {
+    const step = Math.min(WALK_IN_SPEED, brigette.x - brigette.target);
+    brigette.x -= step; friend.x -= step;
     return;
   }
-  melissa.isWalking = friend.isWalking = false;
-  melissa.faces = friend.faces = undefined;
+  brigette.isWalking = friend.isWalking = false;
+  brigette.faces = friend.faces = undefined;
   if (!player.onGround) return;
   talkingTo = {dialogue: REUNION_TALK, isReunion: true}; dialogueIndex = 0; gameState = 'talk'; messageTimer = 0; talkPause = 30;
-  player.vx = 0; player.facing = player.x < melissa.x ? 1 : -1;
+  player.vx = 0; player.facing = player.x < brigette.x ? 1 : -1;
   playBeep(600);
 }
 
@@ -2627,12 +2775,18 @@ function updateTalk() {
     if (talkingTo === NPCS.ken) { progress.kenGone = true; Object.assign(NPCS.ken, {isWalking: true, faces: -1}); }
     if (talkingTo.isReunion) {
       progress.reunionDone = true;
-      for (const walker of [NPCS.melissa, NPCS.kenInside]) Object.assign(walker, {isWalking: true, faces: 1});
+      for (const walker of [NPCS.brigette, NPCS.kenInside]) Object.assign(walker, {isWalking: true, faces: 1});
     }
     if (talkingTo === NPCS.kenLocker) {   // he runs for it, and the panthers arrive
       progress.metKen = true;
       Object.assign(NPCS.kenLocker, {isWalking: true, faces: -1});
       pantherQueue = [30, 60].map(delay => ({triggerX: 0, delay}));
+    }
+    if (talkingTo === NPCS.librarian && hasBooksToGive()) {   // the books pop out onto the floor
+      progress.booksOffered = true;
+      const toKith = player.x < NPCS.librarian.x ? -1 : 1;
+      philosophyBooks = {x: NPCS.librarian.x, y: 268, w: 14, h: 12, vx: toKith * 1.8, vy: -4};
+      playBeep(880, 0.25, 'triangle');
     }
     if (talkingTo === NPCS.neitz) { progress.neitzGone = true; leavingTeacher = {x: NPCS.neitz.x}; }
   }
@@ -2640,50 +2794,73 @@ function updateTalk() {
 
 // ---------- Epilogue ----------
 // Plays once, shortly after Mr Neitz is beaten: Kith walks out of the school at sunrise.
+// bars: how many bars of the ending song each box stays up. The song is 16 bars long,
+// so these and EPILOGUE_FIRST_BAR should add up to 16.
 const EPILOGUE_TALK = [
-  {speaker: 'KEN', lines: ['You made it! Is it over?']},
-  {speaker: 'KITH', lines: ['Neitz is gone. Him and all', 'his books.']},
-  {speaker: 'MELISSA', lines: ["So why'd he do it? What did", 'it all mean?']},
-  {speaker: 'KITH', lines: ["He'd say it didn't mean anything."]},
-  {speaker: 'KEN', lines: ['And what do you say?']},
-  {speaker: 'KITH', lines: ['I say I got my backpack.']},
-  {speaker: 'MELISSA', lines: ['All that, for a backpack. What is', 'even in there?']},
-  {speaker: 'KITH', lines: ["My homework, some notebooks of", "ideas and journal entries."]},
-  {speaker: 'KITH', lines: ["But really- my mom got it for me.", "Since she passed, it's one of the", "few things I have left of her."]},
-  {speaker: 'KITH', lines: ["And it's just a really good leather", "backpack. I've had it forever, we've", "been through a lot together."]},
-  {speaker: 'KITH', lines: ["So a lot might be meaningless. But", "this is meaningful to me."]}
+  {speaker: 'KEN', lines: ['You made it!'], bars: 1},
+  {speaker: 'BRIGETTE', lines: ['Is it over?'], bars: 1},
+  {speaker: 'KITH', lines: ['Neitz is gone. Him and all', 'his books.'], bars: 1},
+  {speaker: 'BRIGETTE', lines: ["So why'd he do it? What did", 'it all mean?'], bars: 1},
+  {speaker: 'KITH', lines: ["He'd say it didn't mean anything."], bars: 1},
+  {speaker: 'KEN', lines: ['And what do you say?'], bars: 1},
+  {speaker: 'KITH', lines: ['I say I got my backpack.'], bars: 1},
+  {speaker: 'BRIGETTE', lines: ['All that, for a backpack. What is', 'even in there?'], bars: 1},
+  {speaker: 'KITH', lines: ["My homework, some notebooks of", "ideas and journal entries."], bars: 1},
+  {speaker: 'KITH', lines: ["But really- my mom got it for me.", "Since she passed, it's one of the", "few things I have left of her."], bars: 2},
+  {speaker: 'KITH', lines: ["And it's just a really good leather", "backpack. I've had it forever, we've", "been through a lot together."], bars: 2},
+  {speaker: 'KITH', lines: ["So a lot might be meaningless. But", "this is meaningful to me."], bars: 2}
 ];
 const EPILOGUE_DELAY = 170;          // frames to stand in the office before the scene starts
 const EPILOGUE_FADE = 60;            // frames to fade in from black
 const EPILOGUE_ENTRY_X = 336, EPILOGUE_STOP_X = 196, EPILOGUE_WALK_SPEED = 0.8;
+const EPILOGUE_FIRST_BAR = 1;        // the song plays alone this long before anyone speaks
 let epilogueCountdown = 0;
 let epilogue = null;                 // {time, kithX, line, pause, isEnding}
 
 function updateEpilogueTrigger() {
-  const isDue = currentArea === 36 && defeatedBosses.has(36) && !progress.epilogueDone;
+  const isDue = currentArea === 36 && defeatedBosses.has(36);
   if (!isDue) { epilogueCountdown = 0; return; }
   if (++epilogueCountdown < EPILOGUE_DELAY || !player.onGround) return;
   epilogueCountdown = 0;
-  epilogue = {time: 0, kithX: EPILOGUE_ENTRY_X, line: 0, pause: 30, isEnding: false};
+  epilogue = {time: 0, kithX: EPILOGUE_ENTRY_X, line: -1, pause: 0, isEnding: false};
   gameState = 'epilogue';
   messageTimer = 0;
   Object.assign(player, {vx: 0, vy: 0, dashTimer: 0, whipTimer: 0, isGliding: false});
 }
 
-// Fade in, Kith walks up to his friends, they talk, then a closing card.
+// How many bars into the ending song the scene is. It follows the music itself so the
+// two can't drift apart, and counts frames only if there is no sound.
+function epilogueBar() {
+  const {bpm} = TRACKS.ending;
+  if (!audioContext || audioContext.state !== 'running') return Math.floor(epilogue.time / (60 * 240 / bpm));
+  if (currentTrack !== 'ending') return 0;   // the song is about to start
+  // Notes are queued slightly ahead, so allow for the two steps not yet heard.
+  return Math.floor(Math.max(0, musicStep - 2) / 16);
+}
+
+// The box that belongs to a bar: -1 before the first one, and the list's length once they are all done.
+function epilogueLineAt(bar) {
+  let endBar = EPILOGUE_FIRST_BAR;
+  if (bar < endBar) return -1;
+  const line = EPILOGUE_TALK.findIndex(box => bar < (endBar += box.bars));
+  return line < 0 ? EPILOGUE_TALK.length : line;
+}
+
+// Fade in, Kith walks up to his friends, they talk by themselves in time with the song, then a closing card.
 function updateEpilogue() {
   epilogue.time++;
-  if (epilogue.time < EPILOGUE_FADE) return;
-  if (epilogue.kithX > EPILOGUE_STOP_X) { epilogue.kithX -= EPILOGUE_WALK_SPEED; return; }
+  if (epilogue.time >= EPILOGUE_FADE && epilogue.kithX > EPILOGUE_STOP_X) epilogue.kithX -= EPILOGUE_WALK_SPEED;
+  if (!epilogue.isEnding) {
+    epilogue.line = Math.max(epilogue.line, epilogueLineAt(epilogueBar()));
+    if (epilogue.line >= EPILOGUE_TALK.length) { epilogue.isEnding = true; epilogue.pause = 60; }
+    return;
+  }
   if (epilogue.pause) { epilogue.pause--; return; }
   if (!(justPressed.whip || justPressed.jump || justPressed.start)) return;
+  // The story is over: back to the title screen.
   playBeep(600);
-  if (epilogue.isEnding) {   // back to the principal's office, free to keep exploring
-    progress.epilogueDone = true;
-    epilogue = null;
-    gameState = 'play';
-    showMessage('Keep exploring. Save at any sink.');
-  } else if (++epilogue.line >= EPILOGUE_TALK.length) { epilogue.isEnding = true; epilogue.pause = 60; }
+  epilogue = null;
+  exitToTitle();
 }
 
 // Kith's brown leather backpack, with its top left corner at (x, y). About 14 by 19.
@@ -2724,7 +2901,7 @@ function drawEpilogue() {
     drawStepping(image, -8, -image.height, isDipped);
     ctx.restore();
   };
-  drawPerson(NPC_IMAGES.melissa, 112, 1);
+  drawPerson(NPC_IMAGES.brigette, 112, 1);
   drawPerson(NPC_IMAGES.ken, 144, 1);
   const isWalking = epilogue.time >= EPILOGUE_FADE && epilogue.kithX > EPILOGUE_STOP_X;
   const pose = isWalking ? walkPose(9) : 0, x = Math.floor(epilogue.kithX);
@@ -2735,8 +2912,8 @@ function drawEpilogue() {
   if (epilogue.isEnding) {
     fillRect(0, 0, 320, 180, 'rgba(26,16,38,.72)');
     drawText('THE END?', 80, '#f2c14e', 18);
-    if (!epilogue.pause) drawText('Press Enter or Jump to keep exploring', 120, '#f4f0e6', 6);
-  } else if (epilogue.time >= EPILOGUE_FADE && epilogue.kithX <= EPILOGUE_STOP_X) {
+    if (!epilogue.pause) drawText('Press Enter or Jump for the title screen', 120, '#f4f0e6', 6);
+  } else if (epilogue.line >= 0) {
     talkingTo = {dialogue: EPILOGUE_TALK}; dialogueIndex = epilogue.line;
     drawDialogue();
   }
@@ -3628,11 +3805,11 @@ function drawStepping(image, dx, dy, isDipped, width = image.width, height = ima
 }
 
 // facing is 1 or -1; a negative horizontal scale mirrors the sprite.
-function drawSprite(image, x, y, facing, height = 40, isDipped = false) {
+function drawSprite(image, x, y, facing, height = 40, isDipped = false, widthScale = height > 40 ? 1.8 : 1.5) {
   ctx.save();
   ctx.translate(Math.floor(x) + 8, Math.floor(y));
   // The art is 20 pixels tall, so height / 20 stretches it to match the hit box.
-  ctx.scale(facing * (height > 40 ? 1.8 : 1.5), height / 20);
+  ctx.scale(facing * widthScale, height / 20);
   drawStepping(image, -7, -1, isDipped);
   ctx.restore();
 }
@@ -3980,7 +4157,7 @@ const ROOM_PROPS = {
     for (let x = 62; x < 280; x += 24) { box(x, 17, 8, 5, PALETTE.k); box(x + 2, 17, 4, 2, '#fff0a8'); }   // footlights
     for (let x = 300; x < 750; x += 28) { box(x, 24, 20, 16, '#7a2f3a'); box(x + 2, 10, 16, 4, '#a32438'); box(x + 4, 6, 3, 6, PALETTE.k); }   // front row
     // Seats on the platforms that can be climbed.
-    for (const [first, last, row] of AREAS[currentArea].platforms.slice(1))
+    for (const [first, last, row] of AREAS[currentArea].platforms.slice(1, 4))
       for (let x = first * TILE_SIZE + 4; x < last * TILE_SIZE; x += 22) fillRect(x, row * TILE_SIZE - 16, 15, 16, '#c94a5a');
   },
   bathroom() {
@@ -4118,7 +4295,8 @@ function drawCharacters() {
     else if (zombie.isPanther) drawPanther(zombie);
     else {
       const pose = Math.abs(zombie.vx) > 0.1 ? walkPose(10) : 0;   // zombies shuffle slower than Kith runs
-      drawSprite(zombieImage(zombie, pose), zombie.x, zombie.y, zombie.facing, zombie.h, pose !== 0);
+      drawSprite(zombieImage(zombie, pose), zombie.x, zombie.y, zombie.facing, zombie.h, pose !== 0,
+        zombie.kind === 'cheerleader' ? 1.5 : undefined);   // taller, but no broader
       if (zombie.kind === 'janitor') drawMop(zombie);
     }
   }
@@ -4137,6 +4315,13 @@ function drawCharacters() {
   }
   if (player.riffTimer) drawRiff();
   else if (gameState === 'saving') drawSavingKith();
+  else if (boss.kind === 'neitz' && boss.state === 'weakening') {   // floating, arms spread
+    ctx.save();
+    ctx.translate(Math.floor(player.x) + 8, Math.floor(player.y));
+    ctx.scale(1.5, 2);
+    ctx.drawImage(frontImages[progress.outfit], -8, -5);
+    ctx.restore();
+  }
   else if (player.invincibleTimer % 8 < 4 && isPantherForm())
     // Same feet and middle as Kith, drawn as one of the school panthers.
     drawPanther({x: player.x + player.w / 2 - 20, y: player.y + player.h - 24, w: 40, h: 24, facing: player.facing, onGround: player.onGround});
@@ -4317,6 +4502,12 @@ function drawSwing() {
 
 // Small icons for the abilities tab, about 12 x 10 with (x, y) at the top left.
 function drawAbility(id, x, y) {
+  if (id === 'books') {   // a stack of three
+    [['#3656a8', 0, 8], ['#7a2f3a', 2, 4], ['#2f6b3a', 1, 0]].forEach(([color, shift, drop]) => {
+      fillRect(x + shift - 1, y + drop - 1, 13, 6, PALETTE.k); fillRect(x + shift, y + drop, 11, 4, color); fillRect(x + shift + 8, y + drop + 1, 3, 2, '#f4f0e6');
+    });
+    return;
+  }
   if (id === 'tape') {   // a roll of white athletic tape with a loose end
     fillRect(x, y + 1, 10, 9, PALETTE.k); fillRect(x + 1, y, 8, 11, PALETTE.k);
     fillRect(x + 1, y + 2, 8, 7, '#f4f0e6'); fillRect(x + 2, y + 1, 6, 9, '#f4f0e6');
@@ -4758,6 +4949,7 @@ function drawExtras() {
     fillRect(blob.x + 4, blob.y + 2, 4, 3, PALETTE[1]);
   }
   if (gripTape) drawAbility('tape', gripTape.x, gripTape.y);
+  if (philosophyBooks) drawAbility('books', philosophyBooks.x, philosophyBooks.y);
   if (socks) {   // a pair of striped tube socks
     for (const offset of [0, 8]) {
       fillRect(socks.x + offset - 1, socks.y - 1, 6, 11, PALETTE.k); fillRect(socks.x + offset, socks.y, 4, 9, '#f4f0e6');
@@ -4809,9 +5001,9 @@ function drawForestBackground(cameraX) {
 }
 
 // The school entrance and the person warning you, in level coordinates.
-// Melissa: long brown hair and a pink top, built from the same side-view art.
-const melissaHead = KITH_HEAD.map(row => recolor(row, {k:'b'}));
-const melissaBody = HERO_UPPER.slice(KITH_HEAD.length).concat(HERO_LEGS[0]).map(row => recolor(row, {r:'Q', R:'r', Q:'w'}));
+// Brigette: long brown hair and a pink top, built from the same side-view art.
+const brigetteHead = KITH_HEAD.map(row => recolor(row, {k:'b'}));
+const brigetteBody = HERO_UPPER.slice(KITH_HEAD.length).concat(HERO_LEGS[0]).map(row => recolor(row, {r:'Q', R:'r', Q:'w'}));
 // Big Money and Lil' Bill: brown skin and short black hair, in their own jacket colors.
 Object.assign(PALETTE, {i:'#8d5a3b', I:'#67402a'});
 function makeStudent(jacket) {
@@ -4829,7 +5021,7 @@ const neitzFrames = HERO_LEGS.map((legs, pose) => {
   return makeSprite(leanHead(head, pose).concat(body));
 });
 
-const NPC_IMAGES = {ken: NPC_IMAGE, kenLocker: NPC_IMAGE, kenInside: NPC_IMAGE, melissa: makeSprite(melissaHead.concat(melissaBody)),
+const NPC_IMAGES = {ken: NPC_IMAGE, kenLocker: NPC_IMAGE, kenInside: NPC_IMAGE, brigette: makeSprite(brigetteHead.concat(brigetteBody)),
   neitz: neitzFrames[0],
   merchant: makeSprite(HERO_UPPER.slice(0, KITH_HEAD.length).map(row => recolor(row, {h:'r', H:'Q'}))
     .concat(HERO_UPPER.slice(KITH_HEAD.length).concat(HERO_LEGS[0]).map(row => recolor(row, {r:'y', R:'o', Q:'Y', b:'c', B:'C', L:'M'})))),
@@ -4853,9 +5045,9 @@ const flannel = rows => rows.map((row, y) => [...row.padEnd(16, '.')].map((lette
 // Shorts for the first three leg rows, bare legs below.
 const shortsAndShins = rows => rows.map((row, y) => recolor(row, y < 3 ? {b:'x', B:'X', L:'x'} : {b:'s', B:'a', L:'s'}));
 const kenWalk = walkFrames(ken_head, flannel, shortsAndShins);
-const melissaDress = rows => rows.map(row => recolor(row, {r:'Q', R:'r', Q:'w'}));
-const melissaWalk = walkFrames(melissaHead, melissaDress, melissaDress);
-const NPC_WALK_FRAMES = {ken: kenWalk, kenLocker: kenWalk, kenInside: kenWalk, melissa: melissaWalk};
+const brigetteDress = rows => rows.map(row => recolor(row, {r:'Q', R:'r', Q:'w'}));
+const brigetteWalk = walkFrames(brigetteHead, brigetteDress, brigetteDress);
+const NPC_WALK_FRAMES = {ken: kenWalk, kenLocker: kenWalk, kenInside: kenWalk, brigette: brigetteWalk};
 
 // Mr Neitz's own door, and Mr Neitz while he walks to it.
 function drawTeacherExit() {
@@ -4994,7 +5186,7 @@ function drawFrame() {
   if (currentArea === 0) drawWoods(); else if (currentArea === 1) drawCafeteria(); else if (currentArea === 2) { drawArtWing(); drawArtRoom(); } else if (currentArea === 13) drawMusicRoom(); else if (currentArea === 19) drawLockerRoom();
   drawRoomProps();
   drawPosters();
-  drawTiles(cameraX); if (currentArea === 1) drawCeilingGap(); drawFloorGap(); drawDoor(); drawExitDoors(); drawNpcs(); drawCheckoutDesk(); drawDrag(); drawItems(); drawCharacters(); drawExtras(); drawShards(); drawDamageNumbers();
+  drawTiles(cameraX); if (currentArea === 1) drawCeilingGap(); drawFloorGap(); drawDoor(); drawExitDoors(); drawNpcs(); drawCheckoutDesk(); drawDrag(); drawItems(); drawCharacters(); drawWeakening(); drawExtras(); drawShards(); drawDamageNumbers();
   ctx.restore();
   if (gameState === 'dead') { drawDeathScreen(); return; }   // covers everything, interface included
   if (gameState === 'saving') drawSaveLighting(cameraX, cameraY);
