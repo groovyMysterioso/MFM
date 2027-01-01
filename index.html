@@ -1053,7 +1053,7 @@ function playDrum(kind, startTime) {
 
 function wantedTrack() {
   if (['title', 'choose', 'win'].includes(gameState)) return 'title';
-  if (gameState === 'saving') return 'save';
+  if (gameState === 'saving' || gameState === 'epilogue') return 'save';
   if (gameState === 'dead') return 'death';
   if (player.riffTimer) return 'speaker';
   return ['transforming', 'hover', 'swoop'].includes(boss.state) ? 'boss' : 'play';
@@ -2556,6 +2556,7 @@ function resetWalkers() {
 
 function updateWalkers() {
   if (gameState !== 'play') return;
+  updateEpilogueTrigger();
   const runner = NPCS.kenLocker;
   if (runner.isWalking) {   // bolting off to the left
     runner.x -= KEN_RUN_SPEED;
@@ -2635,6 +2636,96 @@ function updateTalk() {
     }
     if (talkingTo === NPCS.neitz) { progress.neitzGone = true; leavingTeacher = {x: NPCS.neitz.x}; }
   }
+}
+
+// ---------- Epilogue ----------
+// Plays once, shortly after Mr Neitz is beaten: Kith walks out of the school at sunrise.
+const EPILOGUE_TALK = [
+  {speaker: 'KEN', lines: ['You made it! Is it over?']},
+  {speaker: 'KITH', lines: ['Neitz is gone. Him and all', 'his books.']},
+  {speaker: 'MELISSA', lines: ["So why'd he do it? What did", 'it all mean?']},
+  {speaker: 'KITH', lines: ["He'd say it didn't mean anything."]},
+  {speaker: 'KEN', lines: ['And what do you say?']},
+  {speaker: 'KITH', lines: ['I say I got my backpack.']},
+  {speaker: 'MELISSA', lines: ['All that, for a backpack. What is', 'even in there?']},
+  {speaker: 'KITH', lines: ["My homework, some notebooks of", "ideas and journal entries."]},
+  {speaker: 'KITH', lines: ["But really- my mom got it for me.", "Since she passed, it's one of the", "few things I have left of her."]},
+  {speaker: 'KITH', lines: ["And it's just a really good leather", "backpack. I've had it forever, we've", "been through a lot together."]},
+  {speaker: 'KITH', lines: ["So a lot might be meaningless. But", "this is meaningful to me."]}
+];
+const EPILOGUE_DELAY = 170;          // frames to stand in the office before the scene starts
+const EPILOGUE_FADE = 60;            // frames to fade in from black
+const EPILOGUE_ENTRY_X = 336, EPILOGUE_STOP_X = 196, EPILOGUE_WALK_SPEED = 0.8;
+let epilogueCountdown = 0;
+let epilogue = null;                 // {time, kithX, line, pause, isEnding}
+
+function updateEpilogueTrigger() {
+  const isDue = currentArea === 36 && defeatedBosses.has(36) && !progress.epilogueDone;
+  if (!isDue) { epilogueCountdown = 0; return; }
+  if (++epilogueCountdown < EPILOGUE_DELAY || !player.onGround) return;
+  epilogueCountdown = 0;
+  epilogue = {time: 0, kithX: EPILOGUE_ENTRY_X, line: 0, pause: 30, isEnding: false};
+  gameState = 'epilogue';
+  messageTimer = 0;
+  Object.assign(player, {vx: 0, vy: 0, dashTimer: 0, whipTimer: 0, isGliding: false});
+}
+
+// Fade in, Kith walks up to his friends, they talk, then a closing card.
+function updateEpilogue() {
+  epilogue.time++;
+  if (epilogue.time < EPILOGUE_FADE) return;
+  if (epilogue.kithX > EPILOGUE_STOP_X) { epilogue.kithX -= EPILOGUE_WALK_SPEED; return; }
+  if (epilogue.pause) { epilogue.pause--; return; }
+  if (!(justPressed.whip || justPressed.jump || justPressed.start)) return;
+  playBeep(600);
+  if (epilogue.isEnding) {   // back to the principal's office, free to keep exploring
+    progress.epilogueDone = true;
+    epilogue = null;
+    gameState = 'play';
+    showMessage('Keep exploring. Save at any sink.');
+  } else if (++epilogue.line >= EPILOGUE_TALK.length) { epilogue.isEnding = true; epilogue.pause = 60; }
+}
+
+// Drawn on the 320 x 180 grid, over the whole screen.
+function drawEpilogue() {
+  // Sunrise sky, with the sun coming up behind the school
+  const sky = ctx.createLinearGradient(0, 0, 0, 150);
+  [[0, '#3a3a78'], [0.5, '#c8608a'], [1, '#ffc078']].forEach(([stop, color]) => sky.addColorStop(stop, color));
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, 320, 180);
+  const sunY = 112 - Math.min(24, epilogue.time / 25);
+  ctx.fillStyle = '#fff0a8'; ctx.beginPath(); ctx.arc(232, sunY, 18, 0, 7); ctx.fill();
+  ctx.save();
+  ctx.translate(160, 150); ctx.scale(0.65, 0.65); ctx.translate(-160, -150);
+  drawSchoolSilhouette(0.45, true);
+  ctx.restore();
+  fillRect(0, 150, 320, 30, '#2f4a38');
+  fillShape([[140, 180], [156, 150], [164, 150], [184, 180]], '#8a6a5a');   // the path
+  for (const [x, baseY, size] of [[46, 154, 0.8], [274, 154, 0.8], [14, 160, 1.1], [306, 160, 1.1]]) drawLeafyTree(x, baseY, size, 0.5);
+
+  // Someone's feet are at (x, 172); facing is 1 for right and -1 for left.
+  const drawPerson = (image, x, facing, isDipped) => {
+    ctx.save();
+    ctx.translate(x, 172); ctx.scale(facing * 1.5, 1.9);
+    drawStepping(image, -8, -image.height, isDipped);
+    ctx.restore();
+  };
+  drawPerson(NPC_IMAGES.melissa, 112, 1);
+  drawPerson(NPC_IMAGES.ken, 144, 1);
+  const isWalking = epilogue.time >= EPILOGUE_FADE && epilogue.kithX > EPILOGUE_STOP_X;
+  const pose = isWalking ? walkPose(9) : 0, x = Math.floor(epilogue.kithX);
+  // The backpack, at last, slung on the side away from the way he is facing
+  fillRect(x + 3, 141, 12, 18, PALETTE.k); fillRect(x + 4, 142, 10, 16, '#d8344a'); fillRect(x + 6, 150, 7, 6, '#a32438');
+  drawPerson(outfitFrames[progress.outfit][pose], x, -1, pose !== 0);
+
+  if (epilogue.isEnding) {
+    fillRect(0, 0, 320, 180, 'rgba(26,16,38,.72)');
+    drawText('THE END?', 80, '#f2c14e', 18);
+    if (!epilogue.pause) drawText('Press Enter or Jump to keep exploring', 120, '#f4f0e6', 6);
+  } else if (epilogue.time >= EPILOGUE_FADE && epilogue.kithX <= EPILOGUE_STOP_X) {
+    talkingTo = {dialogue: EPILOGUE_TALK}; dialogueIndex = epilogue.line;
+    drawDialogue();
+  }
+  if (epilogue.time < EPILOGUE_FADE) fillRect(0, 0, 320, 180, 'rgba(8,4,12,' + (1 - epilogue.time / EPILOGUE_FADE) + ')');
 }
 
 // ---------- Saving ----------
@@ -3220,6 +3311,7 @@ function update() {
   if (messageTimer) messageTimer--;
   if (gameState === 'choose') updateChooseScreen();
   else if (gameState === 'dead') updateDeath();
+  else if (gameState === 'epilogue') updateEpilogue();
   else if (gameState === 'entering') updateEntering();
   else if (gameState === 'map') { if (justPressed.map || justPressed.menu || justPressed.start) closeMap(); }
   else if (gameState === 'menu') updateMenu();
@@ -4371,7 +4463,8 @@ function drawLightningBolt() {
   }
 }
 
-function drawSchoolSilhouette(flash) {
+// isCalm: ordinary lit windows and shut doors, for after it is all over.
+function drawSchoolSilhouette(flash, isCalm) {
   const wall = mixColors([10, 6, 18], [62, 44, 76], flash);
   const roof = mixColors([5, 2, 10], [32, 20, 44], flash);
   // Side wings, main block, clock tower and roofs
@@ -4391,8 +4484,8 @@ function drawSchoolSilhouette(flash) {
   // Windows glow red from inside, some are dark and one flickers.
   [38, 54, 70, 84, 100, 116, 196, 212, 228, 242, 258, 274].forEach((x, index) => {
     for (const y of [116, 135]) {
-      const isDark = (index * 7 + y) % 5 === 0 || (index === 3 && frameCount % 70 < 20);
-      fillRect(x, y, 8, 11, isDark ? roof : (index + y) % 3 ? '#a32438' : '#e0602c');
+      const isDark = (index * 7 + y) % 5 === 0 || (!isCalm && index === 3 && frameCount % 70 < 20);
+      fillRect(x, y, 8, 11, isDark ? roof : isCalm ? '#fff0a8' : (index + y) % 3 ? '#a32438' : '#e0602c');
       fillRect(x + 3, y, 1, 11, roof); fillRect(x, y + 5, 8, 1, roof);
     }
   });
@@ -4402,8 +4495,10 @@ function drawSchoolSilhouette(flash) {
   fillRect(159, 75, 2, 8, roof); fillRect(156, 77, 2, 2, roof); fillRect(157, 79, 2, 3, roof);
   // Front doors, cracked open onto the portal light
   fillRect(146, 124, 28, 28, roof);
-  fillRect(158, 126, 4, 26, frameCount % 40 < 20 ? '#ff8a2c' : '#f2c14e');
-  fillShape([[158, 152], [162, 152], [176, 168], [146, 168]], 'rgba(255,138,44,.25)');
+  if (!isCalm) {
+    fillRect(158, 126, 4, 26, frameCount % 40 < 20 ? '#ff8a2c' : '#f2c14e');
+    fillShape([[158, 152], [162, 152], [176, 168], [146, 168]], 'rgba(255,138,44,.25)');
+  }
   ctx.textAlign = 'center'; ctx.font = "6px 'Press Start 2P', monospace";
   ctx.fillStyle = mixColors([96, 72, 108], [240, 230, 250], flash);
   ctx.fillText('HIGH SCHOOL', 160, 108);
@@ -4482,6 +4577,7 @@ function drawTitleScreen() {
 function drawInterface() {
   if (gameState === 'title') { drawTitleScreen(); return; }
   if (gameState === 'choose') { drawChooseScreen(); return; }
+  if (gameState === 'epilogue') { drawEpilogue(); return; }
   const {maxHealth} = getStats();
   fillRect(5, 5, 72, 9, PALETTE.k);
   fillRect(6, 6, 70 * Math.max(0, player.health) / maxHealth, 7, '#d8344a');
