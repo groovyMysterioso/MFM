@@ -111,7 +111,7 @@ const OUTFITS = {
     colors: {r:'r', R:'R', Q:'Q', shirt: 'w'}, swingScale: 1.35, foundOnly: true},
   labcoat: {name: 'Lab coat',     bonus: {defense: 2, luck: 3},     info: 'K weapons +50%',
     colors: {r:'w', R:'W', Q:'w', shirt: 't'}, secondaryScale: 1.5, foundOnly: true},
-  panther: {name: 'Panther suit', bonus: {strength: 2, defense: 3}, info: 'Panthers ignore you',
+  panther: {name: 'Panther suit', bonus: {strength: 2, defense: 3}, info: 'Dash as a panther',
     colors: {r:'o', R:'a', Q:'y', shirt: 'Y'}, ignoredByPanthers: true, foundOnly: true},
   flannel: {name: 'Big flannel', bonus: {defense: 3, luck: 4}, info: 'Oversized. DEF +3 LCK +4',
     colors: {r:'p', R:'M', Q:'p', shirt: 'k'}, foundOnly: true},   // only in the attic storage room
@@ -149,9 +149,9 @@ const COSTUMES = {
     head: rows => rows,
     body: rows => plaid(rows.map((row, y) => y === 7 || y === 8 ? paint(row, 4, 'MpppM') : row))
   },
-  // A tall shako with a plume and gold badge, and gold braid across the chest.
+  // A tall red cylinder hat with a gold band and badge, and gold braid across the chest.
   band: {
-    head: rows => ['.......rr.......', '......nrrn......', '.....nnnnnnn....', '.....nnnynnn....', '....yyyyyyyyy...'].slice(0, 5).concat(rows.slice(5)),
+    head: rows => ['....rrrrrrrrr...', '....rrrrrrrrr...', '....rrrrrryyr...', '....yyyyyyyyy...', '....kkkkkkkkkk..'].concat(rows.slice(5)),
     body: rows => darkShoes(rows.map((row, y) => y === 1 || y === 3 || y === 5 ? row.replace(/(?<=^.{6,9})[^.s]{3}/, 'yyy') : row))
   },
   // Safety goggles pushed up on his forehead, and coat tails down to the knees.
@@ -189,7 +189,7 @@ const outfitFrames = Object.fromEntries(Object.entries(OUTFITS).map(([id, outfit
 // The front and back views are symmetrical, so they get their own simpler costume changes.
 const costumeView = (rows, id) => id === 'winter' ? yellowYoke(rows, 11, 13)
   : id === 'flannel' ? plaid(rows.map((row, y) => y === 17 ? row.replace(/[bBM]/g, 'p') : row)).map((row, y) => y < 11 || y > 17 ? rows[y] : row)
-  : id === 'band' ? ['.......rr.......', '......nrrn......', '....nnnnnnnn....', '....nnnyynnn....', '...yyyyyyyyyy...'].concat(rows.slice(5))
+  : id === 'band' ? ['....rrrrrrrr....', '....rrrrrrrr....', '....rrryyrrr....', '....yyyyyyyy....', '...kkkkkkkkkk...'].concat(rows.slice(5).map((row, y) => y < 17 ? row : row.replace(/[MQ]/g, 'k')))   // black boots, as from the side
   : id === 'panther' ? ['...oo......oo...', '...oaooooooao...'].concat(rows.slice(2).map(row => row.replace(/[nbB]/g, 'o').replace(/N/g, 'y').replace(/M(?=.*)/g, 'o')))
   : rows;
 // Kith seen from the front, arms spread, for floating while the speaker plays.
@@ -451,6 +451,8 @@ function fillTiles(firstColumn, firstRow, lastColumn, lastRow, tileType) {
 // Area 0 is the woods outside, where the game starts.
 // Area 1 is the main hall, gym and cafeteria. Area 2 is the art wing above it.
 const GLIDE_SPEED = 1.1;
+const CLING_SPEED = 0.7, WALL_KICK_SPEED = 2.4, WALL_KICK_FRAMES = 12;   // grip tape: sliding and leaping off walls
+let gripTape = null;   // the tape, while it lies waiting after the shower fight
 let cape = null;   // the drama cape, while it lies waiting
 let currentArea, savedAreas, defeatedBosses, paintBlobs, shoes, hasDoubleJump, fleas = [], socks;
 
@@ -563,19 +565,26 @@ const AREAS = {
       doors: [{column: 1, floor: 21, to: 15, ...atColumn(24, 10), label: 'STAIRS'},
               {column: 48, floor: 21, to: 18, ...atColumn(4), label: 'GYM'}]},
   // The gym. Its platforms are pulled-out bleachers.
-  18: {width: 45, style: 'gym', colors: ['#b9a27a', '#2f5d8a'], platforms: [[10,17,18],[18,23,15],[28,35,18]],
+  18: {width: 45, style: 'gym', colors: ['#b9a27a', '#2f5d8a'], platforms: [[10,17,18],[28,35,18]],
       zombies: [],   // rooms with people to meet have no enemies
       lamps: [[8,21],[24,21],[38,21]],
       doors: [{column: 1, floor: 21, to: 17, ...atColumn(43), label: 'LOCKERS'},
               {column: 43, floor: 21, to: 19, ...atColumn(4), label: 'LOCKER ROOM'}]},
   // The locker room, with benches to hop on.
-  19: {width: 34, colors: ['#4a6a6e', '#8a2f3a'], platforms: [],
+  19: {width: 34, ceiling: true, gap: [19, 26], stairsUp: 51, colors: ['#4a6a6e', '#8a2f3a'],
+      platforms: zigzag(19, 23, 18, 12),   // climb these to the gap in the ceiling
       zombies: [[12,21],[18,21],[24,21]], panthers: [[27,21]],
       lamps: [[8,21],[17,21],[26,21]],
       doors: [{column: 1, floor: 21, to: 18, ...atColumn(39), label: 'GYM'},
               {column: 32, floor: 21, to: 20, ...atColumn(4), label: 'SHOWERS'}]},
+  // A tall shaft above the locker room. Only the grip tape gets Kith to the top.
+  // blocks: extra solid rectangles, each [first column, first row, last column, last row].
+  51: {width: 30, rows: 42, style: 'shaft', colors: ['#2c2a38', '#2c2a38'], platforms: [],
+      blocks: [[1,8,11,35],[18,8,28,35]],
+      stairsDown: {to: 19, column: 29},   // the hole in the floor drops back to the locker room
+      zombies: [], lamps: [[9,40],[20,40],[13,32],[16,24],[13,16],[6,8],[24,8]]},
   // The shower room.
-  20: {width: 30, style: 'showers', colors: ['#8fb8bc', '#5e8a92'], platforms: [],
+  20: {width: 30, style: 'showers', colors: ['#8fb8bc', '#5e8a92'], platforms: [[8,12,17],[19,23,17]],   // high enough to clear the charge
       zombies: [],
       lamps: [[8,21],[16,21],[24,21]],
       doors: [{column: 1, floor: 21, to: 19, ...atColumn(28), label: 'LOCKER ROOM'}]},
@@ -684,7 +693,7 @@ const AREAS = {
       doors: [{column: 1, floor: 10, to: 36, ...atColumn(23, 21), label: 'PRINCIPAL'}]},
   // The principal's office.
   36: {width: 30, style: 'principal', colors: ['#5a3f52', '#5a3f52'], platforms: [],
-      zombies: [[10,21],[15,21]], lamps: [[4,21],[25,21]],
+      zombies: [], lamps: [[4,21],[25,21]],
       doors: [{column: 28, floor: 21, to: 35, ...atColumn(4, 10), label: 'STAIRS'}]}
 };
 
@@ -708,10 +717,12 @@ for (const [number, [first, second]] of Object.entries(BATHROOMS)) {
 
 // Boss rooms. Bars appear in lockColumn when the player passes triggerColumn.
 // leftColumn and rightColumn are the edges of the fighting space. lockColumn is where the bars appear.
+// A room marked noBars has none: its door simply won't open until the fight is over.
 const ARENAS = {
   1: {lockColumn: 66, leftColumn: 67, rightColumn: 95, bossColumn: 86, triggerColumn: 73, checkpointColumn: 63},   // cafeteria
   2: {lockColumn: 61, leftColumn: 62, rightColumn: 95, bossColumn: 88, triggerColumn: 72, checkpointColumn: 64},   // art room, just inside its door
-  20: {lockColumn: 3, leftColumn: 4, rightColumn: 29, bossColumn: 22, triggerColumn: 9, checkpointColumn: 2},   // showers
+  20: {noBars: true, lockColumn: 3, leftColumn: 1, rightColumn: 29, bossColumn: 22, triggerColumn: 9, checkpointColumn: 2},   // showers: the door just stays shut
+  36: {lockColumn: 27, leftColumn: 1, rightColumn: 27, bossColumn: 16, triggerColumn: 21, checkpointColumn: 24, fromRight: true},  // principal's office
   // The music room is entered from the right, so its checks run the other way round.
   13: {lockColumn: 27, leftColumn: 1, rightColumn: 27, bossColumn: 6, triggerColumn: 22, checkpointColumn: 29, fromRight: true}
 };
@@ -719,7 +730,10 @@ const arenaLeft = () => ARENAS[currentArea].leftColumn * TILE_SIZE;
 const arenaRight = () => ARENAS[currentArea].rightColumn * TILE_SIZE;
 // True once Kith has walked past a column, going into the room.
 const hasPassed = column => ARENAS[currentArea].fromRight ? player.x < column * TILE_SIZE : player.x > column * TILE_SIZE;
-const setArenaBars = tileType => fillTiles(ARENAS[currentArea].lockColumn, 1, ARENAS[currentArea].lockColumn, 20, tileType);
+function setArenaBars(tileType) {
+  const {noBars, lockColumn} = ARENAS[currentArea];
+  if (!noBars) fillTiles(lockColumn, 1, lockColumn, 20, tileType);
+}
 
 function resetGame() {
   savedAreas = {}; defeatedBosses = new Set();
@@ -774,7 +788,7 @@ function loadArea(number) {
     fillTiles(area.gap[0], 6, area.gap[1], 7, EMPTY);   // gap up to the stairwell
   }
   if (area.floorGap) fillTiles(area.floorGap[0], rows - 2, area.floorGap[1], rows - 1, EMPTY);   // hole to the basement
-  if (area.isStairwell) fillTiles(23, rows - 2, 26, rows - 1, EMPTY);   // hole back down
+  if (area.stairsDown) fillTiles(23, rows - 2, 26, rows - 1, EMPTY);   // hole back down
   if (number === 1) {
         fillTiles(1, 6, 59, 7, WALL);    // low ceiling over the first platforms...
     fillTiles(18, 6, 21, 7, EMPTY);  // ...with a gap leading to the art wing
@@ -783,6 +797,7 @@ function loadArea(number) {
     fillTiles(60, 1, 60, 17, WALL);  // wall above the gym or art room door
     fillTiles(60, 18, 60, 20, GATE);
   }
+  (area.blocks || []).forEach(([left, top, right, bottom]) => fillTiles(left, top, right, bottom, WALL));
   area.platforms.forEach(([first, last, row]) => fillTiles(first, row, last, row, PLATFORM));
 
   if (!savedAreas[number]) savedAreas[number] = {itemDrops: []};
@@ -809,6 +824,7 @@ function loadArea(number) {
   exitDoors = (area.doors || []).map(door => ({...door, open: 0}));
   // If the artist was beaten but her shoes were left behind, they are still waiting.
   // The same goes for Big Money's socks.
+  gripTape = number === 20 && defeatedBosses.has(20) && !progress.hasGripTape ? {x: 14 * TILE_SIZE, y: 316, w: 12, h: 10, vx: 0, vy: 0} : null;
   socks = number === 13 && defeatedBosses.has(13) && !progress.hasSocks ? {x: 10 * TILE_SIZE, y: 316, w: 12, h: 10, vx: 0, vy: 0} : null;
   shoes = number === 2 && defeatedBosses.has(2) && !hasDoubleJump ? {x: 86 * TILE_SIZE, y: 316, w: 12, h: 8, vx: 0, vy: 0} : null;
   cape = number === DRESSING_ROOM && !progress.hasCape ? {x: 43 * TILE_SIZE, y: 316, w: 14, h: 12, vx: 0, vy: 0} : null;
@@ -821,14 +837,14 @@ const DRESSING_ROOM = 50;
 const FOUND_OUTFITS = {
   band:    {area: 13, column: 20, isReady: () => defeatedBosses.has(13)},   // music room, once Big Money is beaten
   labcoat: {area: 23, column: 31},                                          // chemistry room
-  panther: {area: 19, column: 30, isReady: () => progress.metKen},          // locker room, after meeting Ken
+  panther: {area: 51, column: 23, row: 8},                                  // the top of the wall-jump shaft
   flannel: {area: 46, column: 44}                                           // the attic storage room, top left of the map
 };
 function placeFoundOutfits() {
   for (const [id, spot] of Object.entries(FOUND_OUTFITS))
     if (spot.area === currentArea && (!spot.isReady || spot.isReady())
         && !progress.ownedOutfits.includes(id) && !itemDrops.some(drop => drop.id === id))
-      itemDrops.push({id, x: spot.column * TILE_SIZE, y: 316, w: 10, h: 12, vx: 0, vy: 0});
+      itemDrops.push({id, x: spot.column * TILE_SIZE, y: (spot.row || 21) * TILE_SIZE - 20, w: 10, h: 12, vx: 0, vy: 0});
 }
 
 // Travels between areas, keeping health and ammo.
@@ -845,10 +861,12 @@ function changeArea(number, x, y) {
 const STITCH_HEALTH = 360, STITCH_DAMAGE = 30;   // far tougher than the other bosses
 function resetBoss() {
   const isDefeated = !ARENAS[currentArea] || defeatedBosses.has(currentArea);   // only arenas have bosses
-  boss = {direction: -1, kind: currentArea === 20 ? 'stitch' : currentArea === 1 ? 'crowe' : currentArea === 13 ? 'money' : 'artist', x: (ARENAS[currentArea]?.bossColumn || 0) * TILE_SIZE, y: 21 * TILE_SIZE - 80, w: 48, h: 80, vx: 0, vy: 0,
+  boss = {direction: -1, kind: currentArea === 20 ? 'stitch' : currentArea === 1 ? 'crowe' : currentArea === 13 ? 'money' : currentArea === 36 ? 'neitz' : 'artist', x: (ARENAS[currentArea]?.bossColumn || 0) * TILE_SIZE, y: 21 * TILE_SIZE - 80, w: 48, h: 80, vx: 0, vy: 0,
     state: isDefeated ? 'dead' : 'waiting', timer: 0, health: isDefeated ? 0 : 160, hurtTimer: 0, lastWhipId: 0};
-  if (boss.kind === 'stitch') Object.assign(boss, {w: 60, h: 72, y: 21 * TILE_SIZE - 72, health: isDefeated ? 0 : STITCH_HEALTH});
-  boss.maxHealth = boss.kind === 'stitch' ? STITCH_HEALTH : 160;
+  if (boss.kind === 'stitch') Object.assign(boss, {w: 48, h: 56, y: 21 * TILE_SIZE - 56, health: isDefeated ? 0 : STITCH_HEALTH});
+  if (boss.kind === 'neitz') Object.assign(boss, {w: 34, h: 58, y: 21 * TILE_SIZE - 58, health: isDefeated ? 0 : NEITZ_HEALTH});
+  boss.maxHealth = boss.kind === 'stitch' ? STITCH_HEALTH : boss.kind === 'neitz' ? NEITZ_HEALTH : 160;
+  books = [];
   paintBlobs = [];
   fleas = [];   // Lil' Bill and Small Change only appear once the fight starts
   if (ARENAS[currentArea]) setArenaBars(EMPTY);
@@ -1304,12 +1322,14 @@ function damageBoss(damage) {
     defeatedBosses.add(currentArea);
     gainExperience(80);
     paintBlobs = [];
+    books = [];
     if (boss.kind === 'artist') shoes = {x: boss.x + 18, y: boss.y, w: 12, h: 8, vx: 0, vy: -3};
     if (boss.kind === 'money') socks = {x: boss.x + 18, y: boss.y, w: 12, h: 10, vx: 0, vy: -3};
+    if (boss.kind === 'stitch') gripTape = {x: boss.x + 18, y: boss.y, w: 12, h: 10, vx: 0, vy: -3};
     if (!isRewardWaiting()) setArenaBars(EMPTY);   // otherwise the bars stay until it is picked up
     fleas = [];   // the little ones bolt when Big Money goes down
     showMessage({artist: 'Erin is down! The back door is open.', crowe: 'Mrs. Crowe is gone. The door is open.',
-      money: "Big Money is broke. Grab his socks!", stitch: 'Chad and Steve finally lie still.'}[boss.kind]);
+      money: "Big Money is broke. Grab his socks!", stitch: 'They lie still. Chad left his grip tape.', neitz: 'The shadow of Mr Neitz is gone.'}[boss.kind]);
   }
 }
 
@@ -1441,6 +1461,151 @@ function damageFlea(flea, damage) {
 const makeFlea = (column, health, isSmallChange) => ({x: column * TILE_SIZE, y: 21 * TILE_SIZE - 22, w: 16, h: 22, vx: 0, vy: 0,
   health, facing: 1, timer: isSmallChange ? 140 : 120, onGround: true, hurtTimer: 0, lastWhipId: 0, isSmallChange, pitch: isSmallChange ? 1.5 : 1});
 
+// ---------- Mr Neitz ----------
+const PRINCIPAL_TALK = [
+  {speaker: 'KITH', lines: ['Are you behind all this?']},
+  {speaker: 'MR NEITZ', lines: ['Yes, no, what does it matter?']},
+  {speaker: 'KITH', lines: ["Kids are zombies! You've ruined", 'lives!']},
+  {speaker: 'MR NEITZ', lines: ['Lives begin ruined, I have done', 'nothing to affect that.']},
+  {speaker: 'KITH', lines: ["NO! That's not right. If you're", "behind this, you've had a definite", "effect on people's experiences!"]},
+  {speaker: 'MR NEITZ', lines: ["Someone once said, 'What is a man?'", "Nevermind, you wouldn't get it."]},
+  {speaker: 'KITH', lines: ['What does that make you?!']},
+  {speaker: 'MR NEITZ', lines: ['Me? I am nothing,', 'EVERYTHING is nothing!']}
+];
+const NEITZ_HEALTH = 320, MORPH_FRAMES = 130;
+const BOOK_WAIT = 45;   // frames a book spins in place before it flies at Kith
+const BOOK_COLORS = ['#7a2f3a', '#2f6b3a', '#3656a8', '#6b3a22'];
+let books = [];
+
+// Like Death in Castlevania: he drifts about in the air while weapons appear around the room
+// and fly at Kith. The books can be knocked out of the air.
+function updateNeitz() {
+  const isEnraged = boss.health <= boss.maxHealth / 2;
+  if (boss.state === 'transforming') {
+    if (boss.timer <= 0) { boss.state = 'hover'; boss.timer = 60; boss.drift = 0; }
+    return;
+  }
+  if (boss.state !== 'hover') return;
+  // Sweeps from side to side of the office, dipping low enough to be hit.
+  boss.drift += isEnraged ? 1.5 : 1;
+  const middle = (arenaLeft() + arenaRight()) / 2 - boss.w / 2;
+  const targetX = middle + Math.sin(boss.drift / 110) * 150;
+  const targetY = 240 + Math.sin(boss.drift / 47) * 44;
+  boss.x += (targetX - boss.x) * 0.03;
+  boss.y += (targetY - boss.y) * 0.05;
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, BOSS_DAMAGE);
+  if (boss.timer <= 0) {
+    boss.timer = isEnraged ? 36 : 58;
+    if (books.length < (isEnraged ? 6 : 4)) summonBook();
+  }
+  for (const book of books) {
+    book.timer++;
+    if (book.timer === BOOK_WAIT) {   // takes aim once, then flies straight
+      const dx = player.x + player.w / 2 - (book.x + book.w / 2), dy = player.y + player.h / 2 - (book.y + book.h / 2);
+      const speed = (isEnraged ? 3.2 : 2.4) / (Math.hypot(dx, dy) || 1);
+      book.vx = dx * speed; book.vy = dy * speed;
+      playNoise(0.12, 0.25, 1600, 700);   // pages riffling
+    }
+    book.x += book.vx; book.y += book.vy;
+    // Harmless while still appearing.
+    if (book.timer > 15 && !player.invincibleTimer && overlaps(player, book)) { hurtPlayer(book.x, PROJECTILE_DAMAGE); book.isGone = true; }
+    if (book.x < -30 || book.x > arenaRight() + 30 || book.y < -30 || book.y > 21 * TILE_SIZE) book.isGone = true;
+  }
+  books = books.filter(book => !book.isGone);
+}
+
+// A book appears somewhere in the upper air, never right on top of Kith.
+function summonBook() {
+  let x, y;
+  for (let tries = 0; tries < 8; tries++) {
+    x = arenaLeft() + 10 + Math.random() * (arenaRight() - arenaLeft() - 40);
+    y = 150 + Math.random() * 130;
+    if (Math.hypot(x - player.x, y - player.y) > 90) break;
+  }
+  books.push({x, y, w: 16, h: 16, vx: 0, vy: 0, timer: 0, color: BOOK_COLORS[Math.floor(Math.random() * BOOK_COLORS.length)]});
+  playBeep(300, 0.15, 'triangle');
+}
+
+// Knocks a book out of the air, with a puff of loose pages.
+function destroyBook(book) {
+  if (book.isGone) return;
+  book.isGone = true;
+  for (let page = 0; page < 8; page++)
+    shards.push({x: book.x + 8, y: book.y + 8, vx: Math.random() * 3 - 1.5, vy: -Math.random() * 2, life: 30, timer: 30, size: 3, color: '#f4f0e6'});
+  playNoise(0.15, 0.4, 2200, 900);
+}
+
+// Thick leather covers with white page edges, and Nietzsche's famous mustache on the front.
+function drawBooks() {
+  for (const book of books) {
+    ctx.save();
+    ctx.translate(book.x + 8, book.y + 8);
+    const appearing = Math.min(1, book.timer / 15);
+    ctx.globalAlpha = appearing;
+    ctx.rotate(book.timer < BOOK_WAIT ? Math.sin(book.timer / 5) * 0.4 : book.timer * 0.3);
+    fillRect(-8, -9, 16, 18, PALETTE.k); fillRect(-7, -8, 14, 16, book.color);
+    fillRect(5, -7, 2, 14, '#f4f0e6'); fillRect(-6, -8, 2, 16, '#f2c14e');
+    fillRect(-2, -5, 6, 1, '#f2c14e');                                        // title
+    fillRect(-3, 1, 8, 2, '#f4f0e6'); fillRect(-3, 3, 2, 2, '#f4f0e6'); fillRect(3, 3, 2, 2, '#f4f0e6');   // mustache
+    ctx.restore();
+  }
+}
+
+// His shadow is his own sprite filled with darkness, built the first time it is needed.
+let shadowImages;
+function getShadowImages() {
+  return shadowImages ||= ['#140a22', '#7a4aa0'].map(color => {
+    const image = document.createElement('canvas');
+    image.width = neitzFrames[0].width; image.height = neitzFrames[0].height;
+    const imageCtx = image.getContext('2d');
+    imageCtx.drawImage(neitzFrames[0], 0, 0);
+    imageCtx.globalCompositeOperation = 'source-in';
+    imageCtx.fillStyle = color; imageCtx.fillRect(0, 0, image.width, image.height);
+    return image;
+  });
+}
+
+function drawNeitz() {
+  const centre = boss.x + boss.w / 2, feet = boss.y + boss.h, facing = player.x + 8 < centre ? -1 : 1;
+  // 0 = the teacher, 1 = fully shadow.
+  const change = boss.state === 'transforming' ? 1 - Math.max(0, boss.timer) / MORPH_FRAMES : boss.state === 'waiting' ? 0 : 1;
+  const isShadow = change > 0.75 || (change > 0 && Math.floor(boss.timer / 6) % 2 === 0);
+  ctx.save();
+  ctx.translate(centre, feet);
+  if (!isShadow) {
+    ctx.scale(facing * 1.5, 2.16);
+    ctx.drawImage(neitzFrames[0], -8, 1 - neitzFrames[0].height);
+    ctx.restore();
+    return;
+  }
+  const [dark, glow] = getShadowImages(), grow = 1 + change * 0.35, sway = Math.sin(frameCount / 14) * 2;
+  // Wisps of shadow trail underneath him instead of standing legs.
+  for (let wisp = 0; wisp < 9; wisp++) {
+    const x = -18 + wisp * 4.5 + Math.sin(frameCount / 9 + wisp) * 3, length = 10 + (wisp * 7) % 13;
+    fillRect(x, -14, 4, length * change, wisp % 2 ? 'rgba(20,10,34,.85)' : 'rgba(122,74,160,.55)');
+  }
+  // Long arms spread wide, ending in claws.
+  for (const side of [-1, 1]) {
+    const lift = Math.sin(frameCount / 18 + side) * 5, reach = 30 * change;
+    const handX = side * reach, handY = -50 + lift;
+    for (const [color, width] of [['#7a4aa0', 7], ['#140a22', 4]]) {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(side * 5, -36); ctx.quadraticCurveTo(side * reach * 0.8, -30, handX, handY); ctx.stroke();
+      ctx.lineWidth = width / 2.5;
+      for (const claw of [-6, 0, 6]) { ctx.beginPath(); ctx.moveTo(handX, handY); ctx.lineTo(handX + side * (9 - Math.abs(claw) / 3), handY + claw - 2); ctx.stroke(); }
+    }
+  }
+  ctx.lineCap = 'butt';
+  ctx.translate(sway, -6);
+  ctx.scale(facing * 1.5 * grow, 2.16 * grow);
+  const top = 1 - dark.height;
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) ctx.drawImage(glow, -8 + dx * 0.8, top + dy * 0.6);
+  ctx.drawImage(dark, -8, top);
+  // Red eyes where his glasses were.
+  fillRect(1.5, top + 7, 1.5, 1, '#ff3b3b'); fillRect(4, top + 7, 1.5, 1, '#ff3b3b');
+  ctx.restore();
+}
+
 // waiting -> transforming -> hover <-> swoop -> dead
 function updateBoss() {
   if (boss.hurtTimer) boss.hurtTimer--;
@@ -1449,7 +1614,11 @@ function updateBoss() {
     if (hasPassed(ARENAS[currentArea].triggerColumn)) {
       boss.state = 'transforming'; boss.timer = 120;
       setArenaBars(GATE);   // lock the player in
-      if (boss.kind === 'stitch') {   // they have words before they attack
+      if (boss.kind === 'neitz') {
+        boss.timer = MORPH_FRAMES;   // counts down once they have finished talking
+        talkingTo = {dialogue: PRINCIPAL_TALK}; dialogueIndex = 0; gameState = 'talk'; talkPause = 30; messageTimer = 0;
+        player.vx = 0; player.facing = player.x < boss.x ? 1 : -1;
+      } else if (boss.kind === 'stitch') {   // they have words before they attack
         boss.timer = 45;
         talkingTo = {dialogue: STITCH_TALK}; dialogueIndex = 0; gameState = 'talk'; talkPause = 30; messageTimer = 0;
         player.vx = 0;
@@ -1462,6 +1631,7 @@ function updateBoss() {
   boss.timer--;
   if (boss.kind === 'artist') { updateArtist(); return; }
   if (boss.kind === 'stitch') { updateStitched(); return; }
+  if (boss.kind === 'neitz') { updateNeitz(); return; }
   if (boss.kind === 'money') { updateBigMoney(); updateFleas(); return; }
   const isEnraged = boss.health <= 80;
   if (boss.state === 'transforming') {
@@ -1501,6 +1671,8 @@ function hurtPlayer(sourceX, baseDamage = ZOMBIE_DAMAGE) {
 
 // Tapping the same direction twice quickly makes Kith dash that way. One dash per jump in the air.
 const DASH_SPEED = 4.6, DASH_FRAMES = 22, DOUBLE_TAP_FRAMES = 15;
+// In the panther suit a dash turns Kith into a panther, which runs for as long as the direction is held.
+const isPantherForm = () => Boolean(player.dashTimer && progress.outfit === 'panther');
 function updateDash(isRooted) {
   if (player.dashCooldown) player.dashCooldown--;
   for (const [direction, sign] of [['left', -1], ['right', 1]]) {
@@ -1508,15 +1680,25 @@ function updateDash(isRooted) {
     const isSecondTap = player.lastTap === direction && frameCount - player.lastTapFrame <= DOUBLE_TAP_FRAMES;
     if (isSecondTap && !isRooted && !player.dashCooldown && (player.onGround || (progress.hasSocks && !player.hasAirDashed))) {
       player.dashTimer = DASH_FRAMES; player.dashCooldown = 30; player.facing = sign;
+      player.dashDirection = direction;
       if (!player.onGround) player.hasAirDashed = true;
       player.lastTap = null;
       playBeep(300, 0.12, 'sawtooth');
     } else { player.lastTap = direction; player.lastTapFrame = frameCount; }
   }
   if (!player.dashTimer) return;
-  // Getting hit, attacking on the ground or jumping ends the dash early.
-  if (isRooted || justPressed.jump || player.invincibleTimer >= 45) { player.dashTimer = 0; return; }
-  player.dashTimer--;
+  // Getting hit or attacking on the ground ends the dash early.
+  if (isRooted || player.invincibleTimer >= 45) { player.dashTimer = 0; return; }
+  if (isPantherForm()) {
+    // Letting go or attacking turns him back. Jumping doesn't: the panther can leap.
+    if (!heldKeys[player.dashDirection] || justPressed.whip || justPressed.snap) { player.dashTimer = 0; return; }
+    player.facing = player.dashDirection === 'right' ? 1 : -1;
+    // The timer stops at 1, which keeps the form without holding him level.
+    player.dashTimer = justPressed.jump ? 1 : Math.max(1, player.dashTimer - 1);
+  } else {
+    if (justPressed.jump) { player.dashTimer = 0; return; }
+    player.dashTimer--;
+  }
   player.vx = player.facing * DASH_SPEED;
 }
 
@@ -1532,6 +1714,15 @@ function updatePlayer() {
   // Steering is locked for a moment after being hit so the knockback is felt.
   if (player.invincibleTimer < 45) player.vx = isRooted ? 0 : moveDirection * 1.6;
   updateDash(isRooted);
+  // Grip tape: pushing into a wall in mid-air clings to it.
+  const isTouchingWall = side => [6, player.h - 6].every(down => isSolid(tileAt(side > 0 ? player.x + player.w + 1 : player.x - 1, player.y + down)));
+  player.clingSide = progress.hasGripTape && !player.onGround && moveDirection && !player.dashTimer && isTouchingWall(moveDirection) ? moveDirection : 0;
+  // A short grace period, so Jump still counts just after he lets go.
+  if (player.clingSide) { player.wallSide = player.clingSide; player.wallTimer = 6; }
+  else if (player.onGround) player.wallTimer = 0;
+  else if (player.wallTimer) player.wallTimer--;
+  // Kicking off carries him away from the wall for a moment, whatever is held.
+  if (player.kickTimer) { player.kickTimer--; player.vx = -player.wallSide * WALL_KICK_SPEED; player.facing = -player.wallSide; }
   // "Coyote time": you can still jump for a few frames after walking off a ledge.
   player.coyoteTimer = player.onGround ? 7 : player.coyoteTimer - 1;
   if (player.dropTimer) player.dropTimer--;
@@ -1544,16 +1735,21 @@ function updatePlayer() {
     playBeep(260);
   }
   if (justPressed.jump && player.coyoteTimer > 0) { player.vy = -5.2; player.coyoteTimer = 0; playBeep(420); }
-  else if (justPressed.jump && hasDoubleJump && player.canAirJump) { player.vy = -5; player.canAirJump = false; playBeep(620); }
+  else if (justPressed.jump && player.wallTimer > 0) {   // leap off the wall; the double jump comes back too
+    player.vy = -5.2; player.wallTimer = 0; player.kickTimer = WALL_KICK_FRAMES; player.canAirJump = true; player.clingSide = 0;
+    playBeep(520);
+  } else if (justPressed.jump && hasDoubleJump && player.canAirJump) { player.vy = -5; player.canAirJump = false; playBeep(620); }
   // Letting go of jump early gives a shorter hop.
   if (!heldKeys.jump && player.vy < -2) player.vy = -2;
-  // A dash holds Kith level, even over a gap.
-  player.vy = player.dashTimer ? 0 : Math.min(player.vy + GRAVITY, MAX_FALL_SPEED);
+  // A dash holds Kith level, even over a gap. A panther only stays level for the first burst.
+  player.vy = player.dashTimer > (isPantherForm() ? 1 : 0) ? 0 : Math.min(player.vy + GRAVITY, MAX_FALL_SPEED);
   // The drama cape catches the air: holding Jump on the way down makes it a slow glide.
   player.isGliding = Boolean(progress.hasCape && heldKeys.jump && !player.onGround && !player.dashTimer && player.vy > GLIDE_SPEED);
   if (player.isGliding) player.vy = GLIDE_SPEED;
+  if (player.clingSide && player.vy > CLING_SPEED) { player.vy = CLING_SPEED; player.isGliding = false; }
   const wasOnGround = player.onGround;
   moveActor(player);
+  if (player.onGround) player.kickTimer = 0;
   if (player.dashTimer && wasOnGround && !player.onGround) player.onGround = false;
   if (player.onGround) { player.canAirJump = true; player.hasAirDashed = false; }
 
@@ -1584,6 +1780,7 @@ function updatePlayer() {
       for (const lamp of lamps) if (!lamp.isBroken && isHit(lamp)) breakLamp(lamp);
       for (const flea of fleas)
         if (flea.lastWhipId !== player.whipId && isHit(flea)) { flea.lastWhipId = player.whipId; damageFlea(flea, weapon.damage); }
+      for (const book of books) if (isHit(book)) destroyBook(book);
       if (boss.lastWhipId !== player.whipId && isHit(boss)) { boss.lastWhipId = player.whipId; damageBoss(weapon.damage); }
     }
   }
@@ -1599,6 +1796,7 @@ function updatePennyShots() {
     for (const zombie of zombies)
       if (!shot.used && zombie.health > 0 && overlaps(shot, zombie)) { shot.used = true; damageZombie(zombie, Math.sign(shot.vx), strike(zombie, secondaryDamage(HIT_DAMAGE))); }
     for (const flea of fleas) if (!shot.used && overlaps(shot, flea)) { shot.used = true; damageFlea(flea, secondaryDamage(HIT_DAMAGE)); }
+    for (const book of books) if (!shot.used && overlaps(shot, book)) { shot.used = true; destroyBook(book); }
     if (!shot.used && boss.state !== 'dead' && overlaps(shot, boss)) { shot.used = true; damageBoss(secondaryDamage(HIT_DAMAGE)); }
     for (const lamp of lamps) if (!shot.used && !lamp.isBroken && overlaps(shot, lamp)) { shot.used = true; breakLamp(lamp); }
     if (isSolid(tileAt(shot.x, shot.y)) || Math.abs(shot.x - player.x) > 380 || shot.y < 0) shot.used = true;
@@ -1625,6 +1823,7 @@ function updateBoomerang() {
   for (const zombie of zombies)
     if (zombie.health > 0 && isNew(zombie)) damageZombie(zombie, Math.sign(zombie.x - player.x) || cross.direction, strike(zombie, secondaryDamage(BOOMERANG_DAMAGE)));
   for (const flea of fleas) if (isNew(flea)) damageFlea(flea, secondaryDamage(BOOMERANG_DAMAGE));
+  for (const book of books) if (overlaps(cross, book)) destroyBook(book);
   if (boss.state !== 'dead' && isNew(boss)) damageBoss(secondaryDamage(BOOMERANG_DAMAGE));
   for (const lamp of lamps) if (!lamp.isBroken && overlaps(cross, lamp)) breakLamp(lamp);
 }
@@ -1758,6 +1957,7 @@ function updateRiff() {
     for (const flea of [...fleas]) damageFlea(flea, secondaryDamage(RIFF_DAMAGE));
     damageBoss(secondaryDamage(RIFF_DAMAGE));   // bosses are too tough to fall to one song
     paintBlobs = [];
+    books.forEach(destroyBook);
   }
 }
 
@@ -1778,6 +1978,7 @@ function updateMolotovs() {
   molotovs = molotovs.filter(bottle => !bottle.isBroken && bottle.y < levelMap.length * TILE_SIZE);
   for (const fire of fires) {
     fire.timer--;
+    for (const book of books) if (overlaps(fire, book)) destroyBook(book);
     fire.vy = Math.min(fire.vy + GRAVITY, MAX_FALL_SPEED);
     moveActor(fire);
     // True if this target is in the flames and hasn't been burned during the current tick.
@@ -1875,6 +2076,16 @@ function updateProgress() {
       playBeep(990, 0.4);
     }
   }
+  if (gripTape) {
+    gripTape.vy = Math.min(gripTape.vy + GRAVITY, MAX_FALL_SPEED);
+    moveActor(gripTape);
+    if (overlaps(player, gripTape)) {
+      gripTape = null; progress.hasGripTape = true;
+      setArenaBars(EMPTY);
+      showMessage('Grip tape! Push into a wall, then Jump.');
+      playBeep(990, 0.4);
+    }
+  }
   if (socks) {
     socks.vy = Math.min(socks.vy + GRAVITY, MAX_FALL_SPEED);
     moveActor(socks);
@@ -1891,7 +2102,7 @@ function updateProgress() {
   if (stairsUp && player.y < 125) {
     changeArea(stairsUp, 14 * TILE_SIZE, 40 * TILE_SIZE - 40);
     checkpoint = {area: stairsUp, x: 14 * TILE_SIZE, y: 40 * TILE_SIZE - 40};
-    showMessage('The stairwell. Climb!');
+    if (AREAS[stairsUp].isStairwell) showMessage('The stairwell. Climb!');
   } else if (stairsDown && player.y + player.h > (levelMap.length - 2) * TILE_SIZE + 16) {
     changeArea(stairsDown.to, stairsDown.column * TILE_SIZE, 296);
     checkpoint = {area: stairsDown.to, x: stairsDown.column * TILE_SIZE, y: 296};
@@ -1981,6 +2192,7 @@ const ITEM_TAB_WIDTH = 50;
 const ABILITIES = {
   kicks: {name: 'Lucky kicks', info: 'Double jump: Jump again in mid-air', isOwned: () => hasDoubleJump},
   socks: {name: 'Dash socks',  info: 'Air dash: double-tap in mid-air',    isOwned: () => progress.hasSocks},
+  tape:  {name: 'Grip tape',   info: 'Wall jump: push into a wall, Jump', isOwned: () => progress.hasGripTape},
   cape:  {name: 'Drama cape',  info: 'Glide: hold Jump while falling',     isOwned: () => progress.hasCape}
 };
 // The instructions shown on the controls tab: [what it does, what to press].
@@ -2138,8 +2350,9 @@ function drawDoor() {
 // ---------- Doors between areas ----------
 const doorBox = door => ({x: door.column * TILE_SIZE, y: (door.floor - 3) * TILE_SIZE, w: TILE_SIZE, h: 3 * TILE_SIZE});
 // True while a beaten boss's prize is still lying on the floor.
-const isRewardWaiting = () => Boolean(shoes || socks);
-const isLocked = door => (door.needsBoss && !defeatedBosses.has(currentArea)) || isRewardWaiting();
+const isRewardWaiting = () => Boolean(shoes || socks || gripTape);
+const isShutIn = () => Boolean(ARENAS[currentArea]?.noBars) && boss.state !== 'waiting' && boss.state !== 'dead';
+const isLocked = door => (door.needsBoss && !defeatedBosses.has(currentArea)) || isRewardWaiting() || isShutIn();
 
 // A door swings open when Kith is beside it. Once fully open, standing in it takes him through.
 function updateExitDoors() {
@@ -2264,9 +2477,10 @@ function updateGreeting() {
 }
 let talkPause = 0;   // frames before a conversation that starts by itself can be skipped through
 
-// Their argument starts by itself the first time both of them are on screen.
+// Their argument starts by itself the first time both of them are on screen
+// while Kith is down on the gym floor, not up on a platform.
 function updateBullies() {
-  if (currentArea !== 18 || progress.heardBullies || gameState !== 'play' || !player.onGround) return;
+  if (currentArea !== 18 || progress.heardBullies || gameState !== 'play' || !player.onGround || player.y + player.h < 21 * TILE_SIZE) return;
   if (NPCS.steve.x - 16 < camera.x || NPCS.chad.x + 40 > camera.x + SCREEN_WIDTH) return;
   talkingTo = NPCS.chad; dialogueIndex = 0; gameState = 'talk'; messageTimer = 0; talkPause = 30;
   player.vx = 0; player.facing = player.x < NPCS.chad.x ? 1 : -1;
@@ -2890,7 +3104,7 @@ const MAP_ROOMS = {
   0: [2, 4], 1: [3, 4], 21: [4, 4], 36: [6, 4], 35: [7, 4], 29: [9, 4], 42: [10, 4], 23: [11, 4], 24: [12, 4], 30: [13, 4], 31: [14, 4],
   34: [7, 5], 44: [8, 5], 27: [9, 5], 33: [10, 5], 26: [11, 5], 25: [12, 5], 43: [13, 5], 32: [14, 5],
   47: [14, 6], 48: [15, 6], 49: [16, 6],
-  50: [9, 6]
+  50: [9, 6], 51: [5, 0]
 };
 // The game remembers something about every room entered (and saves it), so that doubles as the visit list.
 const hasVisited = area => Boolean(savedAreas[area]);
@@ -3051,13 +3265,14 @@ function drawText(words, y, color = '#f4f0e6', size = 8) {
 function drawHallBackground(cameraX, cameraY) {
   const [wallColor, lockerColor] = AREAS[currentArea].colors;
   fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, wallColor);
-  if (AREAS[currentArea].isStairwell) {   // stairwell: brickwork and narrow red windows
+  const isShaft = AREAS[currentArea].style === 'shaft';
+  if (AREAS[currentArea].isStairwell || isShaft) {   // bare brickwork; stairwells also have narrow red windows
     for (let y = -(cameraY % 12); y < SCREEN_HEIGHT; y += 12) {
       fillRect(0, y, SCREEN_WIDTH, 1, '#27223a');
       const shift = Math.floor((y + cameraY) / 12) % 2 ? 0 : 12;
       for (let x = shift; x < SCREEN_WIDTH; x += 24) fillRect(x, y, 1, 12, '#27223a');
     }
-    for (let y = 60; y < 42 * TILE_SIZE; y += 130)
+    for (let y = 60; y < 42 * TILE_SIZE && !isShaft; y += 130)
       for (const x of [120, 350]) { fillRect(x, y - cameraY, 18, 44, PALETTE.k); fillRect(x + 2, y + 2 - cameraY, 14, 40, '#a32438'); }
     return;
   }
@@ -3613,6 +3828,13 @@ const ROOM_PROPS = {
     box(420, 108, 54, 54, '#f4f0e6'); box(442, 100, 10, 38, '#d8344a'); box(428, 86, 38, 10, '#d8344a');   // first aid cabinet
     drawDesk(500); box(506, 34, 14, 14, '#c9c4d8');
   },
+  shaft() {
+    // Pipes climbing the length of the shaft, bracketed at intervals.
+    for (const x of [214, 262]) {
+      fillRect(x, 8 * TILE_SIZE, 5, 28 * TILE_SIZE, '#565a6e'); fillRect(x + 1, 8 * TILE_SIZE, 1, 28 * TILE_SIZE, '#8a90a8');
+      for (let y = 10 * TILE_SIZE; y < 36 * TILE_SIZE; y += 64) fillRect(x - 2, y, 9, 4, '#8a5030');
+    }
+  },
   dressing() {
     for (let x = 90; x < 560; x += 120) {   // make-up mirrors ringed with bulbs
       box(x, 70, 56, 52, '#8a5030'); box(x + 4, 66, 48, 44, '#a9c8d8'); box(x + 10, 62, 6, 30, '#d8ecf4');
@@ -3721,12 +3943,12 @@ function drawStitched() {
   const isWindingUp = boss.state === 'swoop' && boss.timer > CHARGE_RUN;
   const isRunning = boss.state === 'swoop' && !isWindingUp;
   const shudder = isWindingUp ? (frameCount % 4 < 2 ? -3 : 3) : 0;
-  const hipX = centre - facing * 10 + shudder, hipY = feet - 22;
+  const hipX = centre - facing * 8 + shudder, hipY = feet - 16;
   // Steve is sewn on by the hip: his top half flops out behind and his legs drag underneath.
   const flop = Math.sin(frameCount / (isRunning ? 2.5 : 7)) * (isRunning ? 0.22 : 0.12);
-  const steve = NPC_IMAGES.steve, width = steve.width * 1.8, height = steve.height * 1.7;
+  const steve = NPC_IMAGES.steve, width = steve.width * 1.5, height = steve.height * 1.3;
   const waist = Math.round(steve.height * 0.68);   // rows of his art above the hip
-  const upper = waist * 1.7, lower = (height - upper) * 1.5;   // legs stretched so they drag
+  const upper = waist * 1.3, lower = (height - upper) * 1.5;   // legs stretched so they drag
   for (const [angle, from, rows, top, size] of [[0.75 + flop, waist, steve.height - waist, 0, lower], [-1.72 + flop, 0, waist, -upper, upper]]) {
     ctx.save();
     ctx.translate(hipX, hipY);
@@ -3739,7 +3961,7 @@ function drawStitched() {
   const pose = boss.state === 'transforming' ? 0 : WALK_CYCLE[Math.floor(frameCount / (isRunning ? 4 : 10)) % WALK_CYCLE.length];
   ctx.save();
   ctx.translate(centre + shudder, feet);
-  ctx.scale(facing * 2.2, 3.4);
+  ctx.scale(facing * 1.8, 2.5);
   ctx.rotate(isRunning ? 0.14 : 0.05);
   drawStepping(getChadFrames()[pose], -8, -getChadFrames()[pose].height, pose !== 0);   // feet on the floor
   ctx.restore();
@@ -3756,6 +3978,7 @@ function drawBoss() {
   if (boss.state === 'dead' || boss.hurtTimer % 4 >= 2) return;
   if (boss.kind === 'money') { drawBigMoney(); return; }
   if (boss.kind === 'stitch') { drawStitched(); return; }
+  if (boss.kind === 'neitz') { drawNeitz(); return; }
   // While transforming she flickers between woman and bat.
   const isBat = boss.state === 'hover' || boss.state === 'swoop' || (boss.state === 'transforming' && boss.timer < 80 && boss.timer % 12 < 6);
   const image = boss.kind === 'artist' ? ARTIST_IMAGE : isBat ? BAT_IMAGES[Math.floor(frameCount / 10) % 2] : WOMAN_IMAGE;
@@ -3793,7 +4016,7 @@ function drawCharacters() {
     }
   }
   // Fading copies trail behind a dash.
-  if (player.dashTimer) {
+  if (player.dashTimer && !isPantherForm()) {
     ctx.save();
     for (const step of [2, 1]) {
       ctx.save();
@@ -3807,6 +4030,9 @@ function drawCharacters() {
   }
   if (player.riffTimer) drawRiff();
   else if (gameState === 'saving') drawSavingKith();
+  else if (player.invincibleTimer % 8 < 4 && isPantherForm())
+    // Same feet and middle as Kith, drawn as one of the school panthers.
+    drawPanther({x: player.x + player.w / 2 - 20, y: player.y + player.h - 24, w: 40, h: 24, facing: player.facing, onGround: player.onGround});
   else if (player.invincibleTimer % 8 < 4) {
     let frame = 0;
     if (!player.onGround) frame = 2;
@@ -3816,6 +4042,7 @@ function drawCharacters() {
     ctx.translate(Math.floor(player.x) + 8, Math.floor(player.y));
     ctx.scale(player.facing * 1.5, 2);
     if (player.isGliding) drawGlideCape();
+    if (player.clingSide && frameCount % 8 < 4) fillRect(6, 4 + frameCount % 16 / 4, 2, 2, '#c9c4d8');
     drawStepping(outfitFrames[progress.outfit][frame], -8, -5, player.onGround && frame !== 0);
     ctx.restore();
   }
@@ -3983,6 +4210,12 @@ function drawSwing() {
 
 // Small icons for the abilities tab, about 12 x 10 with (x, y) at the top left.
 function drawAbility(id, x, y) {
+  if (id === 'tape') {   // a roll of white athletic tape with a loose end
+    fillRect(x, y + 1, 10, 9, PALETTE.k); fillRect(x + 1, y, 8, 11, PALETTE.k);
+    fillRect(x + 1, y + 2, 8, 7, '#f4f0e6'); fillRect(x + 2, y + 1, 6, 9, '#f4f0e6');
+    fillRect(x + 4, y + 4, 2, 3, '#565a6e'); fillRect(x + 8, y + 8, 5, 2, '#f4f0e6'); fillRect(x + 1, y + 2, 8, 1, '#d8344a');
+    return;
+  }
   if (id === 'cape') {
     fillRect(x + 3, y, 6, 2, '#f2c14e');
     for (let row = 0; row < 8; row++) fillRect(x + 3 - row / 3, y + 2 + row, 6 + row * 0.7, 1, row % 3 ? '#a32438' : '#d8344a');
@@ -4406,12 +4639,14 @@ function drawArtWing() {
 }
 
 function drawExtras() {
+  drawBooks();
   for (const blob of paintBlobs) {
     if (!blob.isCash) { fillRect(blob.x, blob.y, blob.w, blob.h, blob.color); continue; }
     fillRect(blob.x - 1, blob.y - 1, blob.w + 2, blob.h + 2, PALETTE.k);   // flying banknote
     fillRect(blob.x, blob.y, blob.w, blob.h, PALETTE[2]);
     fillRect(blob.x + 4, blob.y + 2, 4, 3, PALETTE[1]);
   }
+  if (gripTape) drawAbility('tape', gripTape.x, gripTape.y);
   if (socks) {   // a pair of striped tube socks
     for (const offset of [0, 8]) {
       fillRect(socks.x + offset - 1, socks.y - 1, 6, 11, PALETTE.k); fillRect(socks.x + offset, socks.y, 4, 9, '#f4f0e6');
