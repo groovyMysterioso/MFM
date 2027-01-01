@@ -312,13 +312,22 @@ const facultyFrames = LEG_POSES.map((legs, pose) => {
 // Cheerleader zombies: ponytail, pom-poms, a pleated skirt and bare legs.
 const CHEER_BODY = ['....hhhh....', '.hhhhhhhhh..', 'hhhhzzzzzh..', 'hh.zzzzzzz..', 'hh.zzezzez..', 'h..zzzzzzz..', '...zzkkkz...',
   '..rrrrrr....', '.rwwwwwrzzzz', '.rrrrrrrzzzz', '..zzzzzz....', '..rrrrrr....', '.rrrrrrrr...', 'rwrwrwrwrw..'];
-const cheerFrames = LEG_POSES.map((legs, pose) => {
-  const rows = zombieStride(CHEER_BODY, pose).concat(legs.map(row => row.replace(/b/g, 'z')));
-  const hand = pose === 1 ? 10 : 9;   // the row her hands are on in this pose
+// lift raises the pom-poms above where the hands are, for shaking them.
+const makeCheerFrame = (pose, lift) => {
+  const rows = zombieStride(CHEER_BODY, pose).concat(LEG_POSES[pose].map(row => row.replace(/b/g, 'z')));
+  const hand = (pose === 1 ? 10 : 9) - lift;
   // A round, two-tone pom-pom over the hands.
   return makeSprite(rows.map((row, y) => [...row.padEnd(15, '.')].map((letter, x) =>
     Math.abs(x - 12) + Math.abs(y - hand) <= 2 ? (x + y) % 2 ? 'y' : 'w' : letter).join('')));
-});
+};
+const cheerFrames = LEG_POSES.map((legs, pose) => makeCheerFrame(pose, 0));
+const cheerShakeFrames = [makeCheerFrame(0, 3), makeCheerFrame(0, -1)];
+
+// Female faculty zombies: hair in a bun, glasses, a buttoned cardigan and a long skirt.
+const TEACHER_BODY = ['...hhh......', '..hhhhhhh...', 'hhhhhhhhhh..', 'hhhzzzzzzh..', '.hzzkkekke..', '..zzzzzzzz..', '...zzkkkz...',
+  '..ttwwtt....', '.tttwwtttzzz', '.tttytttt.zz', '.ttttytt....', '..tttytt....', '..gggggg....', '..gggggg....'];
+const teacherFrames = LEG_POSES.map((legs, pose) => makeSprite(zombieStride(TEACHER_BODY, pose).concat(
+  legs.map((row, y) => y < 3 ? '..gggggg....' : row.replace(/b/g, 'z').replace(/w/g, 'k')))));
 
 // Jock zombies: flat-top, broad shoulders and a letterman jacket with white sleeves.
 const JOCK_BODY = ['...hhhhhh...', '..hhhhhhhh..', '..hzzzzzzd..', '..zzzzzzzz..', '..zzzezzez..', '..zzzzzzzz..', '...zzkkkz...',
@@ -356,15 +365,15 @@ function drawMop(janitor) {
 
 // Height in pixels of each kind of zombie. Staff (faculty and janitors) are the tall, tough ones.
 // Cheerleaders stand as tall as Kith is drawn.
-const ZOMBIE_HEIGHTS = {student: 40, cheerleader: 48, jock: 46, faculty: 60, janitor: 60};
+const ZOMBIE_HEIGHTS = {student: 40, cheerleader: 48, jock: 46, faculty: 60, teacher: 60, janitor: 60};
 const STUDENT_KINDS = ['student', 'cheerleader', 'jock'];
 // Every third zombie is staff. The area number shifts the mix so that rooms differ.
 const zombieKind = (area, index) => index % 3 === 2
-  ? ((Math.floor(index / 3) + area) % 2 ? 'janitor' : 'faculty')
+  ? ['janitor', 'faculty', 'teacher'][(Math.floor(index / 3) + area) % 3]
   : STUDENT_KINDS[(index + area) % 3];
-const isStaff = kind => kind === 'faculty' || kind === 'janitor';
+const isStaff = kind => kind === 'faculty' || kind === 'teacher' || kind === 'janitor';
 function zombieImage(zombie, pose) {
-  const frames = {student: zombieFrames[zombie.colorIndex], cheerleader: cheerFrames, jock: jockFrames, faculty: facultyFrames, janitor: janitorFrames};
+  const frames = {student: zombieFrames[zombie.colorIndex], cheerleader: cheerFrames, jock: jockFrames, faculty: facultyFrames, teacher: teacherFrames, janitor: janitorFrames};
   return frames[zombie.kind][pose];
 }
 
@@ -544,7 +553,7 @@ const AREAS = {
   // Past the music room: a locker hall with a second way up, at its far (left) end.
   14: {width: 50, ceiling: true, gap: [8, 15], stairsUp: 15, colors: ['#243447', '#7a3b4a'],
       platforms: zigzag(8, 12, 18, 12),
-      zombies: [[22,21],[27,21],[32,21],[37,21],[41,21]],
+      zombies: [[22,21],[27,21],[37,21],[41,21]], pyramids: [[32,21]],
       lamps: [[5,21],[19,21],[29,21],[38,21],[45,21]],
       doors: [{column: 48, floor: 21, to: 13, ...atColumn(4), label: 'MUSIC ROOM'}]},
   // The second stairwell, laid out like the first.
@@ -663,7 +672,7 @@ const AREAS = {
               {column: 38, floor: 21, to: 32, ...atColumn(4, 21), label: 'LOCKERS'}]},
   // The nurse's office.
   26: {width: 40, style: 'nurse', colors: ['#b8c8c4', '#b8c8c4'], platforms: [],
-      zombies: [[15,21],[25,21]], lamps: [[7,21],[32,21]],
+      zombies: [], lamps: [[7,21],[14,21],[26,21],[32,21]],   // break one to turn the lights back on
       doors: [{column: 1, floor: 21, to: 33, ...atColumn(43, 21), label: 'LOCKERS'},
               {column: 38, floor: 21, to: 25, ...atColumn(4, 21), label: 'LOUNGE'}]},
   // The hall between the nurse and the auditorium.
@@ -722,6 +731,8 @@ for (const [number, [first, second]] of Object.entries(BATHROOMS)) {
 // leftColumn and rightColumn are the edges of the fighting space. lockColumn is where the bars appear.
 // A room marked noBars has none: its door simply won't open until the fight is over.
 const ARENAS = {
+  26: {noBars: true, lockColumn: 3, leftColumn: 1, rightColumn: 38, bossColumn: 20, triggerColumn: 20, checkpointColumn: 3,
+    fromEitherSide: true},   // nurse's office: she waits in the middle
   1: {lockColumn: 66, leftColumn: 67, rightColumn: 95, bossColumn: 86, triggerColumn: 73, checkpointColumn: 63},   // cafeteria
   2: {lockColumn: 61, leftColumn: 62, rightColumn: 95, bossColumn: 88, triggerColumn: 72, checkpointColumn: 64},   // art room, just inside its door
   20: {noBars: true, lockColumn: 3, leftColumn: 1, rightColumn: 29, bossColumn: 22, triggerColumn: 9, checkpointColumn: 2},   // showers: the door just stays shut
@@ -732,7 +743,8 @@ const ARENAS = {
 const arenaLeft = () => ARENAS[currentArea].leftColumn * TILE_SIZE;
 const arenaRight = () => ARENAS[currentArea].rightColumn * TILE_SIZE;
 // True once Kith has walked past a column, going into the room.
-const hasPassed = column => ARENAS[currentArea].fromRight ? player.x < column * TILE_SIZE : player.x > column * TILE_SIZE;
+const hasPassed = column => ARENAS[currentArea].fromEitherSide ? Math.abs(player.x - column * TILE_SIZE) < 110
+  : ARENAS[currentArea].fromRight ? player.x < column * TILE_SIZE : player.x > column * TILE_SIZE;
 function setArenaBars(tileType) {
   const {noBars, lockColumn} = ARENAS[currentArea];
   if (!noBars) fillTiles(lockColumn, 1, lockColumn, 20, tileType);
@@ -817,6 +829,8 @@ function loadArea(number) {
   });
   pantherQueue = (area.panthers || []).map(([column], index) => ({triggerX: column * TILE_SIZE - PANTHER_TRIGGER, delay: 40 + index * 40}));
   moveEnemiesFromDoors(area);
+  zombies.push(...(area.pyramids || []).flatMap(makePyramid));
+  poms = [];
   if (isMeetingPending(number)) { zombies = []; pantherQueue = []; }   // Ken is waiting: nothing else is here
   itemDrops = [];   // nothing dropped stays behind; one-of-a-kind finds are put back below
   lamps = area.lamps.map(([column, row]) => ({x: column * TILE_SIZE + 4, y: row * TILE_SIZE - (number === 0 || area.isStairwell ? 70 : row === 21 ? 90 : 60), w: 10, h: 16, isBroken: false}));
@@ -868,11 +882,14 @@ function changeArea(number, x, y) {
 const STITCH_HEALTH = 360, STITCH_DAMAGE = 30;   // far tougher than the other bosses
 function resetBoss() {
   const isDefeated = !ARENAS[currentArea] || defeatedBosses.has(currentArea);   // only arenas have bosses
-  boss = {direction: -1, kind: currentArea === 20 ? 'stitch' : currentArea === 1 ? 'crowe' : currentArea === 13 ? 'money' : currentArea === 36 ? 'neitz' : 'artist', x: (ARENAS[currentArea]?.bossColumn || 0) * TILE_SIZE, y: 21 * TILE_SIZE - 80, w: 48, h: 80, vx: 0, vy: 0,
+  boss = {direction: -1, kind: currentArea === 20 ? 'stitch' : currentArea === 1 ? 'crowe' : currentArea === 13 ? 'money' : currentArea === 36 ? 'neitz' : currentArea === 26 ? 'succubus' : 'artist', x: (ARENAS[currentArea]?.bossColumn || 0) * TILE_SIZE, y: 21 * TILE_SIZE - 80, w: 48, h: 80, vx: 0, vy: 0,
     state: isDefeated ? 'dead' : 'waiting', timer: 0, health: isDefeated ? 0 : 160, hurtTimer: 0, lastWhipId: 0};
   if (boss.kind === 'stitch') Object.assign(boss, {w: 48, h: 56, y: 21 * TILE_SIZE - 56, health: isDefeated ? 0 : STITCH_HEALTH});
   if (boss.kind === 'neitz') Object.assign(boss, {w: 34, h: 58, y: 21 * TILE_SIZE - 58, health: isDefeated ? 0 : NEITZ_UNSHAKEN.health, isWeakened: false});
-  boss.maxHealth = boss.kind === 'stitch' ? STITCH_HEALTH : boss.kind === 'neitz' ? NEITZ_UNSHAKEN.health : 160;
+  if (boss.kind === 'succubus') Object.assign(boss, {w: 30, h: 60, y: 21 * TILE_SIZE - 90, health: isDefeated ? 0 : SUCCUBUS_HEALTH, darkTimer: 0, hasDarkened: false});
+  mists = [];
+  player && (player.drowsyTimer = 0);
+  boss.maxHealth = boss.kind === 'succubus' ? SUCCUBUS_HEALTH : boss.kind === 'stitch' ? STITCH_HEALTH : boss.kind === 'neitz' ? NEITZ_UNSHAKEN.health : 160;
   books = [];
   paintBlobs = [];
   fleas = [];   // Lil' Bill and Small Change only appear once the fight starts
@@ -898,7 +915,7 @@ function playBeep(frequency, duration = 0.08, waveShape = 'square') {
   oscillator.frequency.value = frequency;
   volume.gain.value = 0.04;
   volume.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + duration);
-  oscillator.connect(volume).connect(audioContext.destination);
+  oscillator.connect(volume).connect(effectsVolume);
   oscillator.start();
   oscillator.stop(audioContext.currentTime + duration);
 }
@@ -1052,6 +1069,32 @@ for (const track of Object.values(TRACKS))
 
 let musicVolume, guitarInput, noiseBuffer, currentTrack = '', musicStep = 0, nextStepTime = 0, isMuted = false;
 
+// ---------- Volume ----------
+// Every sound passes through the music or effects control, and then the overall one.
+let masterVolume, effectsVolume;
+const VOLUME_STEPS = 10, VOLUME_KEY = 'metalMania.volume';
+const volumeSettings = {master: VOLUME_STEPS, music: VOLUME_STEPS, effects: VOLUME_STEPS};
+// The chosen volumes are kept on their own, apart from saved games.
+try {
+  const stored = JSON.parse(localStorage.getItem(VOLUME_KEY)) || {};
+  for (const kind of Object.keys(volumeSettings))
+    if (Number.isInteger(stored[kind])) volumeSettings[kind] = Math.max(0, Math.min(VOLUME_STEPS, stored[kind]));
+} catch (error) { /* no storage here: full volume */ }
+
+function applyVolumes() {
+  if (!masterVolume) return;   // sound hasn't started yet
+  masterVolume.gain.value = volumeSettings.master / VOLUME_STEPS;
+  effectsVolume.gain.value = volumeSettings.effects / VOLUME_STEPS;
+  musicVolume.gain.value = isMuted ? 0 : 0.5 * volumeSettings.music / VOLUME_STEPS;
+}
+
+function setVolume(kind, level) {
+  volumeSettings[kind] = Math.max(0, Math.min(VOLUME_STEPS, level));
+  applyVolumes();
+  try { localStorage.setItem(VOLUME_KEY, JSON.stringify(volumeSettings)); } catch (error) { /* it still applies until the page closes */ }
+  playBeep(520);   // lets the new level be heard
+}
+
 // Turns a note name such as "F#4" into a frequency in hertz.
 function noteFrequency(name) {
   const semitones = {C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11}[name[0]] + (name[1] === '#' ? 1 : 0);
@@ -1065,9 +1108,13 @@ function unlockAudio() {
   if (!AudioClass) return;
   if (audioContext) { if (audioContext.state === 'suspended') audioContext.resume(); return; }
   audioContext = new AudioClass();
+  masterVolume = audioContext.createGain();
+  masterVolume.connect(audioContext.destination);
+  effectsVolume = audioContext.createGain();
+  effectsVolume.connect(masterVolume);
   musicVolume = audioContext.createGain();
-  musicVolume.gain.value = isMuted ? 0 : 0.5;
-  musicVolume.connect(audioContext.destination);
+  musicVolume.connect(masterVolume);
+  applyVolumes();
   // Guitar chain: clipping curve for distortion, then a filter to take off the fizz.
   guitarInput = audioContext.createWaveShaper();
   guitarInput.curve = Float32Array.from({length: 256}, (_, i) => Math.tanh((i / 127.5 - 1) * 6));
@@ -1149,7 +1196,7 @@ function updateMusic() {
 
 function toggleMute() {
   isMuted = !isMuted;
-  if (musicVolume) musicVolume.gain.value = isMuted ? 0 : 0.5;
+  applyVolumes();
 }
 
 // ---------- Physics ----------
@@ -1226,6 +1273,11 @@ const CASH_CHANCE = 0.35;
 
 // A broken light stays broken until Kith leaves and comes back.
 function breakLamp(lamp) {
+  if (boss.kind === 'succubus' && boss.darkTimer) {   // the light comes back and dazzles her
+    Object.assign(boss, {darkTimer: 0, stunTimer: STUN_FRAMES, state: 'hover', timer: STUN_FRAMES + 60});
+    mists = [];
+    showMessage('Light floods back. She is dazzled!');
+  }
   lamp.isBroken = true;
   // Each light holds one thing. Every 20th holds a secondary weapon that isn't already around;
   // otherwise it is sometimes $1 to $5, and usually an ankh.
@@ -1295,7 +1347,7 @@ function playDeathSound(isPanther) {
   volume.gain.linearRampToValueAtTime(1, now + 0.14);
   volume.gain.setValueAtTime(1, now + length * 0.6);
   volume.gain.exponentialRampToValueAtTime(0.001, now + length);
-  volume.connect(audioContext.destination);
+  volume.connect(effectsVolume);
   // Narrow filters shape the buzz into a vowel, like a mouth hanging open.
   const sources = [voice];
   if (noiseBuffer) {   // breathiness
@@ -1327,7 +1379,7 @@ function playNoise(seconds, loudness, fromFrequency, toFrequency) {
   volume.gain.setValueAtTime(0.001, now);
   volume.gain.exponentialRampToValueAtTime(loudness, now + seconds * 0.4);
   volume.gain.exponentialRampToValueAtTime(0.001, now + seconds);
-  source.connect(filter).connect(volume).connect(audioContext.destination);
+  source.connect(filter).connect(volume).connect(effectsVolume);
   source.start(now); source.stop(now + seconds);
 }
 
@@ -1342,7 +1394,7 @@ function playWhipSwish(seconds) {
   volume.gain.setValueAtTime(0.001, now);
   volume.gain.exponentialRampToValueAtTime(0.9, now + seconds);
   volume.gain.exponentialRampToValueAtTime(0.001, now + seconds + 0.03);
-  source.connect(filter).connect(volume).connect(audioContext.destination);
+  source.connect(filter).connect(volume).connect(effectsVolume);
   source.start(now); source.stop(now + seconds + 0.04);
 }
 
@@ -1356,7 +1408,7 @@ function playWhipCrack() {
     filter.type = 'highpass'; filter.frequency.value = 1500;
     volume.gain.setValueAtTime(loudness, now + delay);
     volume.gain.exponentialRampToValueAtTime(0.001, now + delay + length);
-    source.connect(filter).connect(volume).connect(audioContext.destination);
+    source.connect(filter).connect(volume).connect(effectsVolume);
     source.start(now + delay, delay); source.stop(now + delay + length);
   }
 }
@@ -1369,10 +1421,10 @@ function playShatter() {
   filter.type = 'highpass'; filter.frequency.value = 3000;
   volume.gain.setValueAtTime(0.3, now);
   volume.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-  source.connect(filter).connect(volume).connect(audioContext.destination);
+  source.connect(filter).connect(volume).connect(effectsVolume);
   source.start(now); source.stop(now + 0.3);
   for (let index = 0; index < 7; index++)
-    playNote(2200 + Math.random() * 3800, now + 0.02 + index * 0.035, 0.12, 'triangle', 0.06, audioContext.destination);
+    playNote(2200 + Math.random() * 3800, now + 0.02 + index * 0.035, 0.12, 'triangle', 0.06, effectsVolume);
 }
 
 function damageBoss(damage) {
@@ -1393,7 +1445,7 @@ function damageBoss(damage) {
     if (!isRewardWaiting()) setArenaBars(EMPTY);   // otherwise the bars stay until it is picked up
     fleas = [];   // the little ones bolt when Big Money goes down
     showMessage({artist: 'Erin is down! The back door is open.', crowe: 'Mrs. Crowe is gone. The door is open.',
-      money: "Big Money is broke. Grab his socks!", stitch: 'They lie still. Chad left his grip tape.', neitz: 'The shadow of Mr Neitz is gone.'}[boss.kind]);
+      money: "Big Money is broke. Grab his socks!", stitch: 'They lie still. Chad left his grip tape.', neitz: 'The shadow of Mr Neitz is gone.', succubus: 'The nightmare ends. The sleepers stir.'}[boss.kind]);
   }
 }
 
@@ -1524,6 +1576,121 @@ function damageFlea(flea, damage) {
 
 const makeFlea = (column, health, isSmallChange) => ({x: column * TILE_SIZE, y: 21 * TILE_SIZE - 22, w: 16, h: 22, vx: 0, vy: 0,
   health, facing: 1, timer: isSmallChange ? 140 : 120, onGround: true, hurtTimer: 0, lastWhipId: 0, isSmallChange, pitch: isSmallChange ? 1.5 : 1});
+
+// ---------- The nightmare in the nurse's office ----------
+// A demon who feeds on sleep. She glides out of reach, breathes a mist that makes Kith drowsy and swoops
+// down at him. At half health she puts out the lights; breaking a lamp brings them back and stuns her.
+const SUCCUBUS_HEALTH = 260, SWOOP_FRAMES = 70, MIST_SPEED = 1.3, DROWSY_FRAMES = 180, DARK_FRAMES = 480, STUN_FRAMES = 150;
+const SUCCUBUS_TALK = [
+  {speaker: 'SUCCUBUS', lines: ['Shh. Everyone here is resting.']},
+  {speaker: 'KITH', lines: ["They can't wake up."]},
+  {speaker: 'SUCCUBUS', lines: ['Why would they want to?', 'Close your eyes, Kith.']},
+  {speaker: 'KITH', lines: ["Can't. I've got things to do."]}
+];
+let mists = [];   // clouds of sleep drifting toward Kith
+
+function updateSuccubus() {
+  const isEnraged = boss.health <= boss.maxHealth / 2;
+  if (boss.state === 'transforming') {
+    if (boss.timer <= 0) { boss.state = 'hover'; boss.timer = 110; boss.drift = 0; boss.stunTimer = 0; }
+    return;
+  }
+  if (isEnraged && !boss.hasDarkened) {
+    Object.assign(boss, {hasDarkened: true, darkTimer: DARK_FRAMES});
+    showMessage('The lights go out. Break a lamp!');
+  }
+  if (boss.darkTimer) boss.darkTimer--;
+  for (const mist of mists) {
+    mist.x += mist.vx; mist.y += mist.vy; mist.life--;
+    if (overlaps(player, mist) && !player.invincibleTimer) { player.drowsyTimer = DROWSY_FRAMES; hurtPlayer(mist.x, PROJECTILE_DAMAGE / 2); mist.life = 0; }
+  }
+  mists = mists.filter(mist => mist.life > 0);
+  const floorY = 21 * TILE_SIZE;
+  if (boss.stunTimer) {   // dazzled: she sinks to the floor, open to attack
+    boss.stunTimer--;
+    boss.y += (floorY - boss.h - boss.y) * 0.08;
+    if (!boss.stunTimer) { boss.state = 'hover'; boss.timer = 80; }
+    return;
+  }
+  if (boss.state === 'swoop') {
+    boss.x += boss.vx; boss.y += boss.vy;
+    boss.vy -= boss.climb;   // down to where Kith was, then back up
+    boss.x = Math.max(arenaLeft(), Math.min(arenaRight() - boss.w, boss.x));
+    if (boss.timer <= 0) { boss.state = 'hover'; boss.timer = isEnraged ? 70 : 110; }
+  } else {
+    boss.drift++;
+    const targetX = player.x + Math.sin(boss.drift / 60) * 110, targetY = floorY - 128 + Math.sin(boss.drift / 23) * 14;
+    boss.x = Math.max(arenaLeft(), Math.min(arenaRight() - boss.w, boss.x + (targetX - boss.x) * 0.025));
+    boss.y += (targetY - boss.y) * 0.05;
+    if (boss.timer === 60) {
+      const dx = player.x - boss.x, dy = player.y - boss.y, speed = MIST_SPEED / (Math.hypot(dx, dy) || 1);
+      mists.push({x: boss.x + 4, y: boss.y + 14, w: 22, h: 18, vx: dx * speed, vy: dy * speed, life: 220});
+      playNoise(0.6, 0.3, 700, 300);
+    }
+    if (boss.timer <= 0) {
+      // The swoop is a parabola whose lowest point is at Kith.
+      const half = SWOOP_FRAMES / 2, depth = floorY - boss.h - 4 - boss.y;
+      Object.assign(boss, {state: 'swoop', timer: SWOOP_FRAMES, vx: (player.x - boss.x) / half, vy: 2 * depth / half, climb: 2 * depth / (half * half)});
+      playBeep(180, 0.4, 'sawtooth');
+    }
+  }
+  if (!player.invincibleTimer && overlaps(player, boss)) hurtPlayer(boss.x + boss.w / 2, BOSS_DAMAGE);
+}
+
+// Pale skin is purple here. A long dark gown, a nurse's white cap, horns and glowing eyes.
+Object.assign(PALETTE, {V: '#b47ad8', v: '#7a4a9c'});
+const SUCCUBUS_IMAGE = makeSprite([
+  '.....wwwwww.....', '..k..wwrrww..k..', '..kk.wrrrrw.kk..', '...kknnwwnnkk...', '....nnnnnnnn....', '...nnVVVVVVnn...',
+  '...nVeeVVeeVn...', '...nVVVVVVVVn...', '...nnVVkkVVnn...', '...nn.vVVv.nn...', '.....kkVVkk.....', '...kkkkkkkkkk...',
+  '..kkCkkkkkkCkk..', '.VVkCkkkkkkCkVV.', 'VV.kkkkkkkkkk.VV', 'V..kkkMMMMkkk..V', '...kkkkkkkkkk...', '...kMkkkkkkMk...',
+  '..kkMkkkkkkMkk..', '..kMkkkkkkkkMk..', '.kkMkkkCCkkkMkk.', '.kMkkkkCCkkkkMk.', 'kkMkkkkCCkkkkMkk', 'k.kk.kk..kk.kk.k']);
+
+function drawSuccubus() {
+  const centre = boss.x + boss.w / 2, facing = player.x + 8 < centre ? -1 : 1;
+  const beat = boss.stunTimer ? 0.2 : Math.sin(frameCount / 7);
+  // Bat wings behind her, beating slowly
+  for (const side of [-1, 1]) {
+    const shoulderY = boss.y + 30, tipX = centre + side * 46, tipY = shoulderY - 26 - beat * 14;
+    ctx.fillStyle = '#3a1c4c'; ctx.strokeStyle = '#b47ad8'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(centre + side * 6, shoulderY); ctx.lineTo(tipX, tipY);
+    ctx.quadraticCurveTo(centre + side * 38, shoulderY + 2, centre + side * 34, shoulderY + 14);
+    ctx.quadraticCurveTo(centre + side * 26, shoulderY + 4, centre + side * 20, shoulderY + 18);
+    ctx.quadraticCurveTo(centre + side * 14, shoulderY + 8, centre + side * 5, shoulderY + 14);
+    ctx.fill(); ctx.stroke();
+  }
+  ctx.save();
+  ctx.translate(centre, boss.y);
+  ctx.scale(facing * 2.5, 2.5);
+  ctx.drawImage(SUCCUBUS_IMAGE, -SUCCUBUS_IMAGE.width / 2, 0);
+  // A glint travels down the satin of her gown.
+  const glintRow = 11 + Math.floor(frameCount / 5) % 22;
+  if (glintRow < 23) fillRect(glintRow % 2 ? -4 : -3, glintRow, 1, 2, '#d8c8ff');
+  ctx.restore();
+}
+
+// Her mist, the darkness and what can still be seen in it.
+function drawNightmare() {
+  if (boss.kind !== 'succubus' || boss.state === 'dead') return;
+  if (boss.darkTimer) {
+    fillRect(camera.x, camera.y, SCREEN_WIDTH, SCREEN_HEIGHT, 'rgba(5,2,10,' + 0.92 * Math.min(1, boss.darkTimer / 30, (DARK_FRAMES - boss.darkTimer) / 30) + ')');
+    for (const lamp of lamps) if (!lamp.isBroken) {   // dim glints show where the lamps are
+      ctx.fillStyle = 'rgba(160,200,255,.35)'; ctx.beginPath(); ctx.arc(lamp.x + 5, lamp.y + 8, 7, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(244,240,230,.25)'; ctx.beginPath(); ctx.arc(player.x + 8, player.y + 20, 22, 0, 7); ctx.fill();
+    for (const offset of [-7, 4]) fillRect(boss.x + boss.w / 2 + offset, boss.y + 15, 4, 3, '#ff3b3b');
+  }
+  for (const mist of mists) {
+    ctx.fillStyle = 'rgba(190,150,255,.35)';
+    for (const [dx, dy, radius] of [[6, 9, 9], [14, 7, 10], [11, 13, 8]]) {
+      ctx.beginPath(); ctx.arc(mist.x + dx + Math.sin(frameCount / 8 + dx) * 2, mist.y + dy, radius, 0, 7); ctx.fill();
+    }
+  }
+  if (player.drowsyTimer) {
+    ctx.font = "6px 'Press Start 2P', monospace"; ctx.textAlign = 'left'; ctx.fillStyle = '#d8c8ff';
+    ctx.fillText('z', player.x + 14, player.y - 6 - Math.floor(frameCount / 12) % 3 * 3);
+    ctx.fillText('Z', player.x + 20, player.y - 14 - Math.floor(frameCount / 12 + 1) % 3 * 3);
+  }
+}
 
 // ---------- Mr Neitz ----------
 const PRINCIPAL_TALK = [
@@ -1738,6 +1905,10 @@ function updateBoss() {
         boss.timer = MORPH_FRAMES;   // counts down once they have finished talking
         talkingTo = {dialogue: PRINCIPAL_TALK}; dialogueIndex = 0; gameState = 'talk'; talkPause = 30; messageTimer = 0;
         player.vx = 0; player.facing = player.x < boss.x ? 1 : -1;
+      } else if (boss.kind === 'succubus') {
+        boss.timer = 45;
+        talkingTo = {dialogue: SUCCUBUS_TALK}; dialogueIndex = 0; gameState = 'talk'; talkPause = 30; messageTimer = 0;
+        player.vx = 0; player.facing = player.x < boss.x ? 1 : -1;
       } else if (boss.kind === 'stitch') {   // they have words before they attack
         boss.timer = 45;
         talkingTo = {dialogue: STITCH_TALK}; dialogueIndex = 0; gameState = 'talk'; talkPause = 30; messageTimer = 0;
@@ -1752,6 +1923,7 @@ function updateBoss() {
   if (boss.kind === 'artist') { updateArtist(); return; }
   if (boss.kind === 'stitch') { updateStitched(); return; }
   if (boss.kind === 'neitz') { updateNeitz(); return; }
+  if (boss.kind === 'succubus') { updateSuccubus(); return; }
   if (boss.kind === 'money') { updateBigMoney(); updateFleas(); return; }
   const isEnraged = boss.health <= 80;
   if (boss.state === 'transforming') {
@@ -1837,7 +2009,8 @@ function updatePlayer() {
   const isRooted = !player.attackedInAir && (player.whipTimer > 0 || (justPressed.whip && player.onGround));
   if (isRooted) justPressed.jump = false;
   // Steering is locked for a moment after being hit so the knockback is felt.
-  if (player.invincibleTimer < 45) player.vx = isRooted ? 0 : moveDirection * 1.6;
+  if (player.drowsyTimer) player.drowsyTimer--;
+  if (player.invincibleTimer < 45) player.vx = isRooted ? 0 : moveDirection * (player.drowsyTimer ? 0.8 : 1.6);   // drowsiness slows him
   updateDash(isRooted);
   // Grip tape: pushing into a wall in mid-air clings to it.
   const isTouchingWall = side => [6, player.h - 6].every(down => isSolid(tileAt(side > 0 ? player.x + player.w + 1 : player.x - 1, player.y + down)));
@@ -1906,6 +2079,7 @@ function updatePlayer() {
       for (const flea of fleas)
         if (flea.lastWhipId !== player.whipId && isHit(flea)) { flea.lastWhipId = player.whipId; damageFlea(flea, weapon.damage); }
       for (const book of books) if (isHit(book)) destroyBook(book);
+      for (const pom of poms) if (isHit(pom)) pom.isGone = true;   // they can be swatted away
       if (boss.lastWhipId !== player.whipId && isHit(boss)) { boss.lastWhipId = player.whipId; damageBoss(weapon.damage); }
     }
   }
@@ -1992,12 +2166,65 @@ function updatePanther(panther) {
   if (!player.invincibleTimer && !OUTFITS[progress.outfit].ignoredByPanthers && overlaps(player, panther)) hurtPlayer(panther.x + panther.w / 2, PANTHER_DAMAGE);
 }
 
+// Cheerleaders shake their pom-poms, then throw one. Bases and top of a pyramid hold still until one is hit.
+const POM_RANGE_NEAR = 70, POM_RANGE_FAR = 220, POM_WAIT = 150, POM_SHAKE = 36, POM_SPEED = 2.8;
+let poms = [];   // pom-poms in the air
+
+function updateCheerleader(cheerleader) {
+  const distance = player.x - cheerleader.x;
+  const isInRange = Math.abs(distance) > POM_RANGE_NEAR && Math.abs(distance) < POM_RANGE_FAR && Math.abs(player.y - cheerleader.y) < 60;
+  if (cheerleader.shakeTimer) {
+    if (--cheerleader.shakeTimer === 0) {
+      poms.push({x: cheerleader.x + 4, y: cheerleader.y + 18, w: 10, h: 10, vx: Math.sign(distance) * POM_SPEED, vy: 0});
+      playNoise(0.15, 0.3, 2000, 800);
+      cheerleader.throwWait = POM_WAIT;
+    }
+  } else if (cheerleader.throwWait) cheerleader.throwWait--;
+  else if (isInRange) { cheerleader.shakeTimer = POM_SHAKE; cheerleader.facing = Math.sign(distance); }
+}
+
+function updatePoms() {
+  for (const pom of poms) {
+    pom.x += pom.vx;
+    if (!player.invincibleTimer && overlaps(player, pom)) { hurtPlayer(pom.x); pom.isGone = true; }
+    if (isSolid(tileAt(pom.x + 5, pom.y + 5)) || pom.x < camera.x - 40 || pom.x > camera.x + SCREEN_WIDTH + 40) pom.isGone = true;
+  }
+  poms = poms.filter(pom => !pom.isGone);
+}
+
+// Once any one of them is hit, the pyramid comes apart.
+function updatePyramids() {
+  const broken = new Set(zombies.filter(zombie => zombie.pyramid && (zombie.health <= 0 || zombie.hurtTimer)).map(zombie => zombie.pyramid));
+  for (const zombie of zombies) {
+    if (!broken.has(zombie.pyramid)) continue;
+    zombie.pyramid = 0;
+    zombie.throwWait = POM_WAIT;
+    if (zombie.health > 0 && !zombie.hurtTimer) Object.assign(zombie, {vx: zombie.pyramidSide * 2, vy: -3.5, hurtTimer: 24});
+  }
+}
+
+// Two bases side by side and a third standing on their shoulders.
+function makePyramid([column, row], number) {
+  const height = ZOMBIE_HEIGHTS.cheerleader, x = column * TILE_SIZE, floor = row * TILE_SIZE;
+  return [[-11, floor - height, -1], [11, floor - height, 1], [0, floor - height * 2 + 12, 0.4]].map(([offset, y, side]) => ({
+    x: x + offset, y, w: 16, h: height, vx: 0, vy: 0, kind: 'cheerleader', health: 1, facing: -1,
+    homeX: x + offset, colorIndex: 0, hurtTimer: 0, lastWhipId: 0, pyramid: number + 1, pyramidSide: side}));
+}
+
 function updateZombies() {
+  updatePyramids();
+  updatePoms();
   updatePantherQueue();
   for (const zombie of zombies) {
     if (zombie.health <= 0) continue;
     if (zombie.isPanther) { updatePanther(zombie); continue; }
-    if (zombie.hurtTimer) { zombie.hurtTimer--; zombie.vx *= 0.85; }
+    if (zombie.pyramid) {   // holding the pose
+      if (!player.invincibleTimer && overlaps(player, zombie)) hurtPlayer(zombie.x);
+      continue;
+    }
+    if (zombie.kind === 'cheerleader' && !zombie.hurtTimer) updateCheerleader(zombie);
+    if (zombie.hurtTimer) { zombie.hurtTimer--; zombie.vx *= 0.85; zombie.shakeTimer = 0; }
+    else if (zombie.shakeTimer) zombie.vx = 0;   // she stands to shake them
     else {
       const distanceToPlayer = player.x - zombie.x;
       const isChasing = Math.abs(distanceToPlayer) < 100 && Math.abs(player.y - zombie.y) < 60;
@@ -2303,12 +2530,18 @@ const ITEMS_TAB = 2, ABILITIES_TAB = 3, CONTROLS_TAB = 4, OPTIONS_TAB = 5;
 // The three buttons across the top: [title, the tab it opens].
 const HEADER_TABS = [['Inventory', 0], ['Controls', CONTROLS_TAB], ['Options', OPTIONS_TAB]];
 const HEADER_LEFT = 51, HEADER_WIDTH = 46, HEADER_STEP = 48;
-// Choices on the options tab. Both throw away unsaved progress, so each must be picked twice.
+// Rows on the options tab: three volume sliders, then two choices that throw away
+// unsaved progress, so each of those must be picked twice.
 const OPTIONS = [
+  {name: 'Overall volume', volume: 'master'},
+  {name: 'Music volume',   volume: 'music'},
+  {name: 'Effects volume', volume: 'effects'},
   {name: 'Restart game',  info: 'Begin again from the start', run: () => startNewGame()},
   {name: 'Exit game',     info: 'Return to the title screen', run: () => exitToTitle()}
 ];
-let optionRow = 0, isConfirmingOption = false;
+let optionRow = -1, isConfirmingOption = false;   // -1: nothing picked, so Left and Right change tab
+// Where the rows and slider bars sit in the 320 x 180 layout.
+const OPTION_TOP = 24, OPTION_STEP = 26, OPTION_HEIGHT = 23, BAR_LEFT = 170, BAR_STEP = 8;
 
 // A web page can't close itself, so leaving the game means going back to the title.
 function exitToTitle() {
@@ -2318,9 +2551,10 @@ function exitToTitle() {
   heldKeys = {};
 }
 
-function openMenuTab(tab) { menuTab = tab; menuRow = 0; optionRow = 0; isConfirmingOption = false; }
+function openMenuTab(tab) { menuTab = tab; menuRow = 0; optionRow = -1; isConfirmingOption = false; }
 
 function chooseOption() {
+  if (!OPTIONS[optionRow]?.run) return;   // nothing picked, or a slider
   if (!isConfirmingOption) { isConfirmingOption = true; playBeep(200, 0.2); return; }
   isConfirmingOption = false;
   playBeep(600);
@@ -2361,11 +2595,17 @@ function equipSelected() {
 
 // The inventory pauses the game.
 function updateMenu() {
-  if (justPressed.left || justPressed.right) { openMenuTab(Math.max(0, Math.min(OPTIONS_TAB, menuTab + (justPressed.right ? 1 : -1)))); playBeep(400); }
+  const slider = menuTab === OPTIONS_TAB && OPTIONS[optionRow]?.volume;
+  if (slider) {
+    const change = (justPressed.right ? 1 : 0) - (justPressed.left ? 1 : 0);
+    if (change) setVolume(slider, volumeSettings[slider] + change);
+  } else if (justPressed.left || justPressed.right) { openMenuTab(Math.max(0, Math.min(OPTIONS_TAB, menuTab + (justPressed.right ? 1 : -1)))); playBeep(400); }
   if (justPressed.menu) { gameState = 'play'; return; }
   if (menuTab === CONTROLS_TAB) return;   // nothing to select there
   if (menuTab === OPTIONS_TAB) {
-    if (justPressed.up || justPressed.down || justPressed.jump) { optionRow = (optionRow + 1) % OPTIONS.length; isConfirmingOption = false; playBeep(400); }
+    const move = (justPressed.down || justPressed.jump ? 1 : 0) - (justPressed.up ? 1 : 0);
+    // The rows and "nothing picked" form one loop.
+    if (move) { optionRow = (optionRow + 1 + move + OPTIONS.length + 1) % (OPTIONS.length + 1) - 1; isConfirmingOption = false; playBeep(400); }
     if (justPressed.whip || justPressed.start) chooseOption();
     return;
   }
@@ -2383,8 +2623,14 @@ function tapMenu(x, y) {
     return;
   }
   if (menuTab === OPTIONS_TAB) {   // tap a choice once to pick it, again to confirm
-    const row = OPTIONS.findIndex((option, index) => x >= 60 && x < 260 && y >= 44 + index * 36 && y < 74 + index * 36);
+    const row = OPTIONS.findIndex((option, index) => x >= 60 && x < 260 && y >= OPTION_TOP + index * OPTION_STEP && y < OPTION_TOP + index * OPTION_STEP + OPTION_HEIGHT);
     if (row < 0) return;
+    const {volume} = OPTIONS[row];
+    if (volume) {   // tap along the bar to set it; just left of the bar is silent
+      optionRow = row; isConfirmingOption = false;
+      if (x >= BAR_LEFT - 12) setVolume(volume, Math.ceil((x - BAR_LEFT) / BAR_STEP));
+      return;
+    }
     if (row !== optionRow) { optionRow = row; isConfirmingOption = false; }
     chooseOption();
     return;
@@ -2594,7 +2840,7 @@ const BOOKS_TALK = [
   {speaker: 'MRS. STALLETS', lines: ["Well, I've got Kierkegaard, Camus,", "and OH- here's one by Peterson.", 'People seem to get help from him.']}
 ];
 // She has the books for him once every boss but Neitz is beaten.
-const OTHER_BOSS_ROOMS = [1, 2, 13, 20];
+const OTHER_BOSS_ROOMS = [1, 2, 13, 20, 26];
 const hasBooksToGive = () => !progress.booksOffered && !defeatedBosses.has(36) && OTHER_BOSS_ROOMS.every(number => defeatedBosses.has(number));
 NPCS.librarian = {area: 8, x: 31 * TILE_SIZE, y: 296, w: 16, h: 40, isPresent: () => true,
   get dialogue() { return hasBooksToGive() ? BOOKS_TALK : STALLETS_TALK; }};
@@ -3088,7 +3334,7 @@ function tollBell() {
     const oscillator = audioContext.createOscillator(), volume = audioContext.createGain();
     oscillator.frequency.value = 196 * ratio;
     volume.gain.setValueAtTime(loudness, now); volume.gain.exponentialRampToValueAtTime(0.0005, now + 2.6);
-    oscillator.connect(volume).connect(audioContext.destination);
+    oscillator.connect(volume).connect(effectsVolume);
     oscillator.start(now); oscillator.stop(now + 2.7);
   }
 }
@@ -3275,7 +3521,7 @@ function playSplash() {
     drop.type = 'sine';
     drop.frequency.setValueAtTime(pitch * 0.7, start); drop.frequency.exponentialRampToValueAtTime(pitch, start + 0.05);
     volume.gain.setValueAtTime(0.05, start); volume.gain.exponentialRampToValueAtTime(0.001, start + 0.07);
-    drop.connect(volume).connect(audioContext.destination);
+    drop.connect(volume).connect(effectsVolume);
     drop.start(start); drop.stop(start + 0.08);
   });
 }
@@ -4263,6 +4509,7 @@ function drawBoss() {
   if (boss.kind === 'money') { drawBigMoney(); return; }
   if (boss.kind === 'stitch') { drawStitched(); return; }
   if (boss.kind === 'neitz') { drawNeitz(); return; }
+  if (boss.kind === 'succubus') { drawSuccubus(); return; }
   // While transforming she flickers between woman and bat.
   const isBat = boss.state === 'hover' || boss.state === 'swoop' || (boss.state === 'transforming' && boss.timer < 80 && boss.timer % 12 < 6);
   const image = boss.kind === 'artist' ? ARTIST_IMAGE : isBat ? BAT_IMAGES[Math.floor(frameCount / 10) % 2] : WOMAN_IMAGE;
@@ -4284,6 +4531,16 @@ function drawGlideCape() {
   shape(PALETTE.k, 0); shape('#a32438', 1);
 }
 
+function drawPoms() {
+  for (const pom of poms) {
+    ctx.save();
+    ctx.translate(pom.x + 5, pom.y + 5); ctx.rotate(pom.x / 9);
+    fillRect(-6, -4, 12, 8, PALETTE.k); fillRect(-4, -6, 8, 12, PALETTE.k);
+    for (let y = -4; y < 4; y += 2) for (let x = -4; x < 4; x += 2) fillRect(x, y, 2, 2, (x + y) / 2 % 2 ? PALETTE.y : PALETTE.w);
+    ctx.restore();
+  }
+}
+
 function drawCharacters() {
   drawBoss();
   drawFleas();
@@ -4295,7 +4552,8 @@ function drawCharacters() {
     else if (zombie.isPanther) drawPanther(zombie);
     else {
       const pose = Math.abs(zombie.vx) > 0.1 ? walkPose(10) : 0;   // zombies shuffle slower than Kith runs
-      drawSprite(zombieImage(zombie, pose), zombie.x, zombie.y, zombie.facing, zombie.h, pose !== 0,
+      const isShaking = zombie.shakeTimer || zombie.pyramid;
+      drawSprite(isShaking ? cheerShakeFrames[Math.floor(frameCount / 6) % 2] : zombieImage(zombie, pose), zombie.x, zombie.y, zombie.facing, zombie.h, pose !== 0,
         zombie.kind === 'cheerleader' ? 1.5 : undefined);   // taller, but no broader
       if (zombie.kind === 'janitor') drawMop(zombie);
     }
@@ -4542,16 +4800,22 @@ function drawCharacterWindow() {
     label(title, x + HEADER_WIDTH / 2, 13.5, isOpen ? '#f4f0e6' : '#8a849c', 4.5, 'center');
   });
   if (menuTab === OPTIONS_TAB) {
-    OPTIONS.forEach(({name, info}, index) => {
-      const y = 44 + index * 36, isPicked = index === optionRow;
-      fillRect(60, y, 200, 30, isPicked ? '#f2c14e' : '#32305c');
-      fillRect(61, y + 1, 198, 28, '#2a1c42');
-      label(name, 160, y + 13, '#f4f0e6', 7, 'center');
+    OPTIONS.forEach(({name, info, volume}, index) => {
+      const y = OPTION_TOP + index * OPTION_STEP, isPicked = index === optionRow;
+      fillRect(60, y, 200, OPTION_HEIGHT, isPicked ? '#f2c14e' : '#32305c');
+      fillRect(61, y + 1, 198, OPTION_HEIGHT - 2, '#2a1c42');
+      if (volume) {
+        label(name, 68, y + 14, '#f4f0e6', 5.5);
+        for (let step = 0; step < VOLUME_STEPS; step++)
+          fillRect(BAR_LEFT + step * BAR_STEP, y + 16 - 4 - step, BAR_STEP - 2, 4 + step, step < volumeSettings[volume] ? '#f2c14e' : '#565a6e');
+        return;
+      }
+      label(name, 160, y + 10, '#f4f0e6', 6, 'center');
       const isAsking = isPicked && isConfirmingOption;
-      label(isAsking ? 'Unsaved progress is lost. Again?' : info, 160, y + 23, isAsking ? '#ff7a68' : '#c9c4d8', 4.5, 'center');
+      label(isAsking ? 'Unsaved progress is lost. Again?' : info, 160, y + 19, isAsking ? '#ff7a68' : '#c9c4d8', 4.5, 'center');
     });
-    if (hasSaveThisGame) label('Your saved game is kept.', 160, 130, '#8fc26a', 5, 'center');
-    label('Up/Down: pick  J: choose  Tab: close', 160, 175, '#f2c14e', 5.5, 'center');
+    if (hasSaveThisGame) label('Your saved game is kept.', 160, 162, '#8fc26a', 4.5, 'center');
+    label('Up/Down: pick  Left/Right: volume  J: choose  Tab: close', 160, 175, '#f2c14e', 4.5, 'center');
     return;
   }
   if (menuTab === CONTROLS_TAB) {
@@ -5186,7 +5450,7 @@ function drawFrame() {
   if (currentArea === 0) drawWoods(); else if (currentArea === 1) drawCafeteria(); else if (currentArea === 2) { drawArtWing(); drawArtRoom(); } else if (currentArea === 13) drawMusicRoom(); else if (currentArea === 19) drawLockerRoom();
   drawRoomProps();
   drawPosters();
-  drawTiles(cameraX); if (currentArea === 1) drawCeilingGap(); drawFloorGap(); drawDoor(); drawExitDoors(); drawNpcs(); drawCheckoutDesk(); drawDrag(); drawItems(); drawCharacters(); drawWeakening(); drawExtras(); drawShards(); drawDamageNumbers();
+  drawTiles(cameraX); if (currentArea === 1) drawCeilingGap(); drawFloorGap(); drawDoor(); drawExitDoors(); drawNpcs(); drawCheckoutDesk(); drawDrag(); drawItems(); drawCharacters(); drawPoms(); drawWeakening(); drawNightmare(); drawExtras(); drawShards(); drawDamageNumbers();
   ctx.restore();
   if (gameState === 'dead') { drawDeathScreen(); return; }   // covers everything, interface included
   if (gameState === 'saving') drawSaveLighting(cameraX, cameraY);
